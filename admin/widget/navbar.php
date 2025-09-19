@@ -21,7 +21,8 @@ $session_avatar   = $_SESSION['user_profile_image'] ?? '';
 
 // ==== Role name mapping ====
 switch ($user_type) {
-    case 999: $user_type_name = 'System Administrator'; break;
+    case 9999: $user_type_name = 'System Administrator'; break;
+    case 999: $user_type_name = 'Administrator';         break;
     case 1:   $user_type_name = 'Employee';             break;
     default:  $user_type_name = 'User';
 }

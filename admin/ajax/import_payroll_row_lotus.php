@@ -25,6 +25,7 @@ try {
     if (!isset($conn) || !($conn instanceof mysqli)) {
         throw new Exception('Invalid DB connection object');
     }
+    require_once('../../function/fx_logs.php'); // ฟังก์ชันบันทึกกิจกรรม
 } catch (Throwable $e) {
     json_fail(500, 'Database connection failed');
 }
@@ -274,6 +275,24 @@ try {
         }
         $stmt->close();
 
+        // ===== LOG: UPDATE สำเร็จ =====
+        try {
+            add_activity_log($conn, [
+                'action'      => 'import_row_success',
+                'entity_type' => 'payroll_lotus',
+                'entity_id'   => null,
+                'details'     => [
+                    'result_action' => 'updated',
+                    'employee_code' => $employee_code,
+                    'employee_name' => $employee_name,
+                    'pay_period'    => $pay_period,
+                    'unit_name'     => $unit_name,
+                    'company_name'  => $company_name,
+                    'net_pay'       => $net_pay
+                ]
+            ]);
+        } catch (Throwable $ex) { /* swallow log error */ }
+
         json_ok(['message' => 'อัพเดทข้อมูลสำเร็จ', 'action' => 'updated']);
 
     } else {
@@ -356,10 +375,43 @@ try {
         $newId = $conn->insert_id;
         $stmt->close();
 
+        // ===== LOG: INSERT สำเร็จ =====
+        try {
+            add_activity_log($conn, [
+                'action'      => 'import_row_success',
+                'entity_type' => 'payroll_lotus',
+                'entity_id'   => $newId,
+                'details'     => [
+                    'result_action' => 'inserted',
+                    'employee_code' => $employee_code,
+                    'employee_name' => $employee_name,
+                    'pay_period'    => $pay_period,
+                    'unit_name'     => $unit_name,
+                    'company_name'  => $company_name,
+                    'net_pay'       => $net_pay
+                ]
+            ]);
+        } catch (Throwable $ex) { /* swallow log error */ }
+
         json_ok(['message' => 'เพิ่มข้อมูลสำเร็จ', 'action' => 'inserted', 'id' => $newId]);
     }
 
 } catch (Throwable $e) {
+    // ===== LOG: ล้มเหลว =====
+    try {
+        add_activity_log($conn, [
+            'action'      => 'import_row_failed',
+            'entity_type' => 'payroll_lotus',
+            'entity_id'   => null,
+            'details'     => [
+                'employee_code' => $employee_code ?? null,
+                'employee_name' => $employee_name ?? null,
+                'pay_period'    => $pay_period ?? null,
+                'error'         => $e->getMessage()
+            ]
+        ]);
+    } catch (Throwable $ex) { /* ignore */ }
+
     error_log("Import Payroll Error: ".$e->getMessage()." in ".$e->getFile()." on line ".$e->getLine());
     json_fail(500, $e->getMessage());
 } finally {

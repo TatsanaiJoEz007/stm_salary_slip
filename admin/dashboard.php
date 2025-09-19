@@ -1,11 +1,12 @@
 <?php
-// admin/dashboard.php (reworked)
+// admin/dashboard.php (reworked + owner-scope)
 // Dashboard แสดงสถิติการใช้งานตรวจสลิป + หน่วยงาน + recent activity จากตารางจริง
 // Force Profile Modal: บังคับสำหรับผู้ใช้ที่ user_status = 2 (Pending)
 // เมื่อผู้ใช้เปลี่ยนรหัสผ่าน + อัปโหลดรูปสำเร็จ จะอัปเดต user_status = 1 (Active)
 
 session_start();
 require_once('../config/connect.php');
+require_once('../function/fx_logs.php');
 
 /* =========================
    In-file AJAX: force_update
@@ -140,15 +141,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'force
     exit;
 }
 
-/* ============
-   AUTH & MODE
-   ============ */
+/* ============ AUTH & MODE ============ */
 if (!isset($_SESSION['login']) || $_SESSION['login'] !== true) {
     header('Location: ../view/login.php'); exit;
 }
 
 $userType = (int)($_SESSION['user_type'] ?? 0);
 $userId   = (int)($_SESSION['user_id'] ?? 0);
+
+// ===== Owner-scope helpers =====
+// ถ้า user_type = 1 → เห็นเฉพาะข้อมูลที่ตัวเองสร้าง (created_by = userId)
+// ผูก tb_logs_check_salary ↔ (tb_payroll_data ∪ tb_payroll_hitachi) ด้วย employee_code เพื่อตรวจเจ้าของข้อมูล
+$isOwnerOnly = ($userType === 1);
+$CREATOR_JOIN = "
+  JOIN (
+    SELECT employee_code, created_by
+    FROM tb_payroll_data
+    UNION ALL
+    SELECT employee_code, created_by
+    FROM tb_payroll_hitachi
+  ) p ON p.employee_code = l.employee_code
+";
+$WHERE_CREATOR = $isOwnerOnly ? " AND p.created_by = ? " : "";
 
 // ตรวจสถานะโปรไฟล์ของผู้ใช้ปัจจุบัน
 $me_profile = ['password_changed_at' => null, 'user_profile_image' => null, 'user_status' => null];
@@ -171,7 +185,7 @@ $showAdminUI = !$mustCompleteProfile;
 
 /**
  * ########## DATA LAYER ##########
- * - สถิติหลักสำหรับการ์ด/กราฟ
+ * - สถิติหลักสำหรับการ์ด/กราฟ (filter ตามเจ้าของเมื่อ type=1)
  * - สถิติด่วน (วันนี้)
  * - Recent activity (tb_logs_check_salary)
  * - Unit summary (รวม tb_payroll_data + tb_payroll_hitachi)
@@ -192,24 +206,33 @@ $login7 = []; $quick = ['users_today'=>0,'views_today'=>0]; $recent = []; $unit_
 if ($showAdminUI) {
     // 1) Login (view slip) last 7 days: sum(view_count) by date
     try {
-        $stmt = $conn->prepare("
-            SELECT DATE(last_access_time) AS d, SUM(view_count) AS c
-            FROM tb_logs_check_salary
-            WHERE last_access_time >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-            GROUP BY DATE(last_access_time)
+        $sql = "
+            SELECT DATE(l.last_access_time) AS d, SUM(l.view_count) AS c
+            FROM tb_logs_check_salary l
+            $CREATOR_JOIN
+            WHERE l.last_access_time >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+            $WHERE_CREATOR
+            GROUP BY DATE(l.last_access_time)
             ORDER BY d ASC
-        ");
+        ";
+        $stmt = $conn->prepare($sql);
+        if ($isOwnerOnly) { $stmt->bind_param("i", $userId); }
         $login7 = fetch_all_assoc($stmt);
     } catch (Exception $e) { $login7 = []; }
 
     // 2) Quick stats (today): users_today, total_views_today
     try {
-        $stmt = $conn->prepare("
+        $sql = "
             SELECT 
-                SUM(CASE WHEN DATE(last_access_time)=CURDATE() THEN 1 ELSE 0 END) AS users_today,
-                SUM(CASE WHEN DATE(last_access_time)=CURDATE() THEN view_count ELSE 0 END) AS views_today
-            FROM tb_logs_check_salary
-        ");
+                SUM(CASE WHEN DATE(l.last_access_time)=CURDATE() THEN 1 ELSE 0 END) AS users_today,
+                SUM(CASE WHEN DATE(l.last_access_time)=CURDATE() THEN l.view_count ELSE 0 END) AS views_today
+            FROM tb_logs_check_salary l
+            $CREATOR_JOIN
+            WHERE 1=1
+            $WHERE_CREATOR
+        ";
+        $stmt = $conn->prepare($sql);
+        if ($isOwnerOnly) { $stmt->bind_param("i", $userId); }
         $stmt->execute();
         $res = $stmt->get_result();
         if ($res && $r = $res->fetch_assoc()) {
@@ -221,27 +244,50 @@ if ($showAdminUI) {
 
     // 3) Recent activity (right sidebar): top 10 latest views
     try {
-        $stmt = $conn->prepare("
-            SELECT employee_code, employee_name, account_number, department, company_name, unit_name, view_count, last_access_time
-            FROM tb_logs_check_salary
-            ORDER BY last_access_time DESC
+        $sql = "
+            SELECT l.employee_code, l.employee_name, l.account_number, l.department, l.company_name, l.unit_name, l.view_count, l.last_access_time
+            FROM tb_logs_check_salary l
+            $CREATOR_JOIN
+            WHERE 1=1
+            $WHERE_CREATOR
+            ORDER BY l.last_access_time DESC
             LIMIT 10
-        ");
+        ";
+        $stmt = $conn->prepare($sql);
+        if ($isOwnerOnly) { $stmt->bind_param("i", $userId); }
         $recent = fetch_all_assoc($stmt);
     } catch (Exception $e) { $recent = []; }
 
     // 4) Unit summary (stat-cards + doughnut)
     try {
-        $sql = "
-            SELECT unit_name, COUNT(*) AS cnt FROM (
-                SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_data
-                UNION ALL
-                SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_hitachi
-            ) t
-            GROUP BY unit_name
-            ORDER BY cnt DESC, unit_name ASC
-        ";
-        $stmt = $conn->prepare($sql);
+        if ($isOwnerOnly) {
+            $sql = "
+                SELECT unit_name, COUNT(*) AS cnt FROM (
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name
+                    FROM tb_payroll_data
+                    WHERE created_by = ?
+                    UNION ALL
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name
+                    FROM tb_payroll_hitachi
+                    WHERE created_by = ?
+                ) t
+                GROUP BY unit_name
+                ORDER BY cnt DESC, unit_name ASC
+            ";
+            $stmt = $conn->prepare($sql);
+            $stmt->bind_param('ii', $userId, $userId);
+        } else {
+            $sql = "
+                SELECT unit_name, COUNT(*) AS cnt FROM (
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_data
+                    UNION ALL
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_hitachi
+                ) t
+                GROUP BY unit_name
+                ORDER BY cnt DESC, unit_name ASC
+            ";
+            $stmt = $conn->prepare($sql);
+        }
         $unit_rows = fetch_all_assoc($stmt);
     } catch (Exception $e) { $unit_rows = []; }
 }
@@ -266,6 +312,20 @@ for ($i=6; $i>=0; $i--) {
     $login_values[] = $found;
 }
 $unit_cards = array_slice($unit_rows, 0, 4);
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    add_activity_log($conn, [
+        'action'      => 'visit_dashboard',
+        'entity_type' => 'page',
+        'entity_id'   => null,
+        'details'     => [
+            'query'               => $_GET,
+            'mustCompleteProfile' => (bool)$mustCompleteProfile,
+            'user_status'         => $_SESSION['user_status'] ?? null,
+            'path'                => $_SERVER['REQUEST_URI'] ?? 'admin/dashboard.php'
+        ]
+    ]);
+}
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -347,7 +407,7 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
 
 /* Quick stat boxes (right) */
 .quick-stat-item{background:#f8f9fa;padding:1rem;border-radius:var(--border-radius);margin-bottom:1rem}
-.quick-stat-value{font-size:1.5rem;font-weight:700;color:var(--primary-red)}
+.quick-stat-value{font-size:1.5rem;font-weight:700;color:#c70000}
 .quick-stat-label{font-size:.8rem;color:#6c757d;margin-top:.25rem}
 
 /* Overlay mode: เมื่อ status=2 ต้องอัปเดตโปรไฟล์ */
@@ -663,5 +723,25 @@ if (userTypeCtx) {
 }
 </script>
 <?php endif; ?>
+
+<?php
+$shouldStartTour = isset($_GET['tour']) && $_GET['tour'] === 'dashboard';
+?>
+<?php if ($showAdminUI): // โหลดเฉพาะเมื่อ UI หลักแสดง (ไม่ใช่โหมดบังคับ modal) ?>
+  <?php if ($shouldStartTour): ?>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js/minified/introjs.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/intro.js/minified/intro.min.js"></script>
+    <script src="js/tours/dashboard.tour.js"></script>
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const KEY = 'tourSeen_dashboard';
+        // ถ้าอยากให้เล่นทุกครั้งเมื่อมี ?tour=dashboard ให้ "ไม่" ใช้ localStorage
+        // if (!localStorage.getItem(KEY)) { localStorage.setItem(KEY, '1'); }
+        startDashboardTour();
+      });
+    </script>
+  <?php endif; ?>
+<?php endif; ?>
+
 </body>
 </html>

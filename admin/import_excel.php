@@ -4,6 +4,7 @@ session_start();
 
 // Include database connection
 require_once('../config/connect.php');
+require_once('../function/fx_logs.php'); // เพิ่ม
 
 // ตรวจสอบการเข้าสู่ระบบ
 if (!isset($_SESSION['login']) || $_SESSION['login'] !== true) {
@@ -15,6 +16,19 @@ $allowed_user_types = [9999, 999, 1];
 if (!in_array($_SESSION['user_type'], $allowed_user_types)) {
     header('Location: dashboard.php');
     exit;
+}
+
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+  add_activity_log($conn, [
+    'action'      => 'visit_import_excel',
+    'entity_type' => 'import excel page',
+    'entity_id'   => null,
+    'details'     => [
+      'path'  => $_SERVER['REQUEST_URI'] ?? 'admin/import_excel.php',
+      'query' => $_GET
+    ]
+  ]);
 }
 ?>
 <!DOCTYPE html>
@@ -879,6 +893,7 @@ if (!in_array($_SESSION['user_type'], $allowed_user_types)) {
         }
 
         function showImportResults(imported, errors, skipped) {
+            // ปิด progress และโชว์ผลเหมือนเดิม
             document.getElementById('step4').classList.remove('active');
             document.getElementById('step4').classList.add('completed');
             document.querySelector('.progress-container').style.display = 'none';
@@ -887,21 +902,25 @@ if (!in_array($_SESSION['user_type'], $allowed_user_types)) {
             document.getElementById('errorCount').textContent = errors;
             document.getElementById('skippedCount').textContent = skipped;
 
+            // แจ้งเตือนเดิม
             if (errors === 0) {
-                Swal.fire({ 
-                    title: 'Import สำเร็จ!', 
-                    text: `นำเข้าสำเร็จ ${imported} รายการ`, 
-                    icon: 'success', 
-                    confirmButtonColor: '#28a745' 
+                Swal.fire({
+                    title: 'Import สำเร็จ!',
+                    text: `นำเข้าสำเร็จ ${imported} รายการ`,
+                    icon: 'success',
+                    confirmButtonColor: '#28a745'
                 });
             } else {
-                Swal.fire({ 
-                    title: 'Import เสร็จสิ้น', 
-                    html: `สำเร็จ: <strong>${imported}</strong> | ข้อผิดพลาด: <strong>${errors}</strong> | ข้าม: <strong>${skipped}</strong>`, 
-                    icon: 'warning', 
-                    confirmButtonColor: '#ffc107' 
+                Swal.fire({
+                    title: 'Import เสร็จสิ้น',
+                    html: `สำเร็จ: <strong>${imported}</strong> | ข้อผิดพลาด: <strong>${errors}</strong> | ข้าม: <strong>${skipped}</strong>`,
+                    icon: 'warning',
+                    confirmButtonColor: '#ffc107'
                 });
             }
+
+            // // ✅ รีเฟรชหน้าอัตโนมัติหลังสรุปผล 2 วินาที
+            // setTimeout(() => { window.location.href = 'import_excel.php'; }, 2000);
         }
 
         function resetImport() {
@@ -993,5 +1012,230 @@ if (!in_array($_SESSION['user_type'], $allowed_user_types)) {
             }
         });
     </script>
+
+<?php if (isset($_GET['tour']) && $_GET['tour']==='import'): ?>
+  <!-- Intro.js -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js/minified/introjs.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/intro.js/minified/intro.min.js"></script>
+
+  <script>
+  (function(){
+    /* ================= THEME (Kanit + สีแดง STM) ================= */
+    (function injectOnce(){
+      if (document.getElementById('intro-kanit-red-style')) return;
+      if (!document.querySelector('link[href*="Kanit"]')) {
+        const f=document.createElement('link');
+        f.rel='stylesheet';
+        f.href='https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap';
+        document.head.appendChild(f);
+      }
+      const css=`
+        .introjs-tooltip, .introjs-tooltip *{font-family:'Kanit',sans-serif!important}
+        .introjs-progress .introjs-progressbar{background:#c70000!important}
+        .introjs-nextbutton,.introjs-donebutton{background:#c70000!important;border-color:#a50000!important;color:#fff!important;border-radius:10px}
+        .introjs-prevbutton,.introjs-skipbutton{background:#fff!important;color:#c70000!important;border:1px solid #c70000!important;border-radius:10px}
+        .introjs-helperLayer{border:2px solid #c70000!important;border-radius:12px!important}
+        /* ล็อกย้อนกลับแล้วซ่อนปุ่ม */
+        body.tour-lockback .introjs-prevbutton,
+        body.tour-lockback .introjs-skipbutton{display:none!important}
+        /* spinner เล็กใน tooltip */
+        .introjs-loading-step .introjs-tooltiptext:before{
+          content:'';display:inline-block;width:1em;height:1em;border:2px solid #c70000;border-right-color:transparent;border-radius:50%;
+          margin-right:.5rem;vertical-align:-2px;animation:introspin .8s linear infinite;
+        }
+        @keyframes introspin{to{transform:rotate(360deg)}}
+      `;
+      const s=document.createElement('style'); s.id='intro-kanit-red-style'; s.textContent=css; document.head.appendChild(s);
+    })();
+
+    /* ================= Helpers ================= */
+    function tourInstance(){
+      try{ if (typeof introJs==='object' && typeof introJs.tour==='function') return introJs.tour(); }catch(e){}
+      return introJs(); // legacy
+    }
+    function getStepIndex(t){
+      if (typeof t.currentStep==='function'){ try{ return t.currentStep(); }catch(_){ } }
+      return (typeof t._currentStep==='number') ? t._currentStep : 0;
+    }
+
+    /* ========== DEMO DATA: ใส่ข้อมูลตัวอย่างให้ step ตรวจสอบข้อมูล ========== */
+    let injected=false;
+    function injectDemoFile(){
+      if (injected) return; injected=true;
+
+      const mainHeaders=['ที่','รหัส','ชื่อ - นามสกุล','วัน','ค่าแรง','รวมรายรับ','ประกันสังคม','รวมหัก','รับสุทธิ','เลขที่บัญชี','แผนก'];
+      const subHeaders=['','','เริ่มงาน','','','','','','','',''];
+      const rows=[
+        [1,'STM0001','ตัวอย่าง พนักงานหนึ่ง','2024-01-01',350,10762.5,438,438,10324.5,'0123456789','Sorter'],
+        [2,'STM0002','ตัวอย่าง พนักงานสอง','2024-01-03',350,9860,438,438,9422,'1234567890','Picker'],
+        [3,'STM0003','ตัวอย่าง พนักงานสาม','2024-01-05',350,11200,438,438,10762,'9876543210','Checker']
+      ];
+      const combined = mainHeaders.map((m,i)=>{ const s=(subHeaders[i]||'').trim(); return (s&&s!==m)?`${m}_${s}`:m; });
+
+      // เซ็ต global ให้สคริปต์หลักใช้
+      window.workbook = null;
+      window.excelData = rows.slice();
+      window.excelMeta = {
+        sheetName:'ก่อนSlip', headerRowIndex:3, subHeaderRowIndex:4, dataStartIndex:0,
+        headers:{ main:mainHeaders, sub:subHeaders, combined }, headerMap:{}
+      };
+
+      if (typeof window.showAnalysisResults==='function') {
+        window.showAnalysisResults('ก่อนSlip', combined, rows, mainHeaders, subHeaders);
+      } else {
+        // fallback
+        document.getElementById('step1')?.classList.remove('active');
+        document.getElementById('step1')?.classList.add('completed');
+        document.getElementById('step2')?.classList.add('active');
+        document.getElementById('upload-section').style.display='none';
+        document.getElementById('analysis-section').style.display='block';
+      }
+    }
+
+    /* ========== DEMO: โชว์ progress import แบบจำลอง ========== */
+    function showImportDemo(){
+      const s3=document.getElementById('step3'), s4=document.getElementById('step4');
+      s3&&s3.classList.remove('active'); s3&&s3.classList.add('completed'); s4&&s4.classList.add('active');
+      const map=document.getElementById('mapping-section'), imp=document.getElementById('import-section');
+      if (map) map.style.display='none'; if (imp) imp.style.display='block';
+      document.querySelector('#import-section .progress-container').style.display='block';
+
+      const bar=document.getElementById('progressBar'), txt=document.getElementById('progressText');
+      const log=document.getElementById('importLog');
+      log.innerHTML=`
+        <div class="text-success">เริ่มต้นการ Import ข้อมูล... (โหมดสาธิต)</div>
+        <div class="text-info">พบข้อมูล 3 รายการ</div>
+        <div class="text-info">โปรไฟล์: LOTUS</div>`;
+
+      let p=0; const timer=setInterval(()=>{
+        p+=Math.floor(Math.random()*15)+5; if (p>100) p=100;
+        bar.style.width=p+'%'; txt.textContent=p+'%';
+        if (p>=25 && !log.__25){ log.__25=true; log.innerHTML+=`<div class="text-success">สำเร็จ: STM0001 - ตัวอย่าง พนักงานหนึ่ง (insert)</div>`; }
+        if (p>=55 && !log.__55){ log.__55=true; log.innerHTML+=`<div class="text-success">สำเร็จ: STM0002 - ตัวอย่าง พนักงานสอง (insert)</div>`; }
+        if (p>=85 && !log.__85){ log.__85=true; log.innerHTML+=`<div class="text-success">สำเร็จ: STM0003 - ตัวอย่าง พนักงานสาม (insert)</div>`; }
+        log.scrollTop=log.scrollHeight;
+        if (p>=100){
+          clearInterval(timer);
+          document.getElementById('importResults').style.display='block';
+          document.getElementById('importedCount').textContent='3';
+          document.getElementById('errorCount').textContent='0';
+          document.getElementById('skippedCount').textContent='0';
+        }
+      }, 480);
+    }
+
+    /* ========== ไปหน้า payroll_list แล้วเริ่มทัวร์ต่อ ========== */
+    function goToPayrollListTour(){
+    try {
+        const btn = document.querySelector('#importResults a[href*="stm_salary_slip/admin/js/tours/payroll_list.php"]');
+        let url;
+
+        if (btn && btn.href) {
+        // เบราว์เซอร์ resolve เป็น absolute ให้แล้ว
+        url = new URL(btn.href);
+        } else {
+        // สร้าง URL แบบอิงตำแหน่งไฟล์ปัจจุบัน (/admin/)
+        url = new URL('payroll_list.php', window.location.href);
+        }
+
+        url.searchParams.set('tour', 'list');
+        window.location.href = url.toString();
+        return;
+    } catch (e) {
+        // fallback สุดท้าย: แทนชื่อไฟล์ปัจจุบันเป็น payroll_list.php แล้วแนบพารามิเตอร์
+        var path = window.location.pathname.replace(/\/[^\/]*$/, '/payroll_list.php');
+        window.location.href = path + '?tour=list';
+    }
+    }
+
+
+    /* ========== เริ่มทัวร์ ========== */
+    document.addEventListener('DOMContentLoaded', function(){
+      // อัปเดต href ของปุ่ม "ดูข้อมูลที่นำเข้า" ให้แนบ ?tour=list เผื่อผู้ใช้กดเอง
+      (function patchResultLink(){
+        const btn = document.querySelector('#importResults a[href*="payroll_list.php"]');
+        if (!btn) return;
+        try{
+          const u = new URL(btn.getAttribute('href'), location.origin);
+          u.searchParams.set('tour','list');
+          btn.setAttribute('href', u.pathname + '?' + u.searchParams.toString());
+        }catch(e){}
+      })();
+
+      const elUpload = document.querySelector('#upload-section #uploadZone') || document.getElementById('upload-section');
+
+      // index step คงที่ตามลำดับด้านล่าง
+      const IDX_LOADER      = 2;   // "กำลังเปิดหน้าตรวจสอบข้อมูล…"
+      const IDX_MAPPING_INT = 8;   // intro company/mapping
+      const IDX_PROGRESS_IN = 12;  // intro progress
+
+      const steps = [
+        { intro:'ยินดีต้อนรับสู่ <b>คู่มือ Import ข้อมูลเงินเดือน</b>! โหมดสาธิตไม่ต้องอัปโหลดไฟล์จริง' },
+        { element: elUpload, position:'bottom', intro:'ขั้นตอนที่ 1: <b>เลือกไฟล์ Excel</b> — ในโหมดสาธิตให้กด <b>ถัดไป</b> ได้เลย' },
+        { intro:'กำลังเปิดหน้าตรวจสอบข้อมูล…' }, // ⬅ loader
+        { element: document.getElementById('fileStats'), position:'top',  intro:'สรุป <b>ชื่อชีต / จำนวนคอลัมน์ / จำนวนพนักงาน</b>' },
+        { element: document.getElementById('validationMessages'), position:'top', intro:'ดู <b>ข้อผิดพลาด/คำเตือน</b> (ถ้ามี)' },
+        { element: document.getElementById('previewTable'), position:'top', intro:'ตัวอย่างข้อมูลส่วนหนึ่งเพื่อความมั่นใจ' },
+        { element: document.querySelector('#analysis-section .btn-import'), position:'left', intro:'กด <b>ดำเนินการต่อ</b> เพื่อไปตั้งค่าบริษัทและโปรไฟล์' },
+        { intro:'กำลังเปิดหน้าตั้งค่า/Mapping ให้…' },
+        { element: document.querySelector('#mapping-section .company-info-card') || document.getElementById('mapping-section'), position:'top', intro:'กรอก <b>บริษัท/หน่วยงาน/งวด/วันจ่าย</b>' },
+        { element: document.getElementById('mappingProfile'), position:'top', intro:'เลือก <b>โปรไฟล์การ Mapping</b> (Lotus/Hitachi)' },
+        { element: document.querySelector('#mapping-section .btn-import'), position:'left', intro:'กด <b>เริ่ม Import ข้อมูล</b> เพื่อไปดูความคืบหน้า (โหมดสาธิต)' },
+        { intro:'กำลังแสดงหน้าความคืบหน้า…' },
+        { element: document.querySelector('#import-section .progress') || document.getElementById('progressBar'), position:'top', intro:'ดู <b>Progress</b> และ <b>Log</b> ของการนำเข้า' },
+        { element: document.getElementById('importResults'), position:'top', intro:'จบขั้นตอน: <b>สรุปผล</b> และกด <b>ดูข้อมูลที่นำเข้า</b> เพื่อไปหน้ารายการ' }
+      ];
+
+      const tour = tourInstance();
+      tour.setOptions({
+        steps,
+        showProgress:true,
+        nextLabel:'ถัดไป', prevLabel:'ย้อนกลับ', doneLabel:'เสร็จสิ้น', skipLabel:'ข้าม',
+        exitOnEsc:false, exitOnOverlayClick:false
+      });
+
+      // ล็อกย้อนกลับหลังผ่าน loader
+      let lockBack=false;
+      document.addEventListener('keydown', function(e){
+        if (!lockBack) return;
+        if (e.key==='ArrowLeft'){ e.stopPropagation(); e.preventDefault(); }
+      }, true);
+
+      tour.onbeforechange(function(){
+        const i = getStepIndex(tour);
+
+        // Loader -> ฉีด demo + auto next + lock back
+        if (i===IDX_LOADER && !injected){
+          lockBack = true;
+          document.body.classList.add('tour-lockback');
+          injectDemoFile();
+          setTimeout(()=>{ tour.refresh && tour.refresh(); tour.nextStep(); }, 600);
+        }
+
+        // เข้าหน้า mapping ถ้ายังไม่เปิด
+        if (i>=IDX_MAPPING_INT && document.getElementById('mapping-section')?.style.display==='none'){
+          if (typeof window.proceedToMapping==='function'){ window.proceedToMapping(); }
+          setTimeout(()=> tour.refresh && tour.refresh(), 80);
+        }
+
+        // แสดง progress demo เมื่อถึง intro progress
+        if (i===IDX_PROGRESS_IN){
+          showImportDemo();
+          setTimeout(()=> tour.refresh && tour.refresh(), 50);
+        }
+      });
+
+      // จบทัวร์ -> ไปหน้า payroll_list ต่อทันที (คลิกปุ่ม "ดูข้อมูลที่นำเข้า")
+      tour.oncomplete(goToPayrollListTour);
+
+      tour.start();
+    });
+  })();
+  </script>
+<?php endif; ?>
+
+
+
+
 </body>
 </html>

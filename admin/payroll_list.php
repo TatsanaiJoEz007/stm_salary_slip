@@ -1,6 +1,8 @@
 <?php
 session_start();
 require_once '../config/connect.php';
+require_once '../function/fx_logs.php'; // สำหรับบันทึกกิจกรรม visit page
+
 
 /* ===== Helper: safe DB fetchers (define only if not already defined) ===== */
 if (!function_exists('_mk_types_from_params')) {
@@ -471,6 +473,47 @@ try { $departments = fetchAll($dept_sql); } catch (Exception $e) { $departments 
             .user-info { display: none; }
         }
     </style>
+
+
+    <?php
+    // ===== Activity Log: visit payroll_list page =====
+        try {
+            $visit_details = [
+                'filters' => [
+                    'search'     => $search,
+                    'pay_period' => $pay_period,
+                    'company'    => $company,
+                    'unit'       => $unit,
+                    'department' => $department,
+                ],
+                'paging' => [
+                    'page'            => $page,
+                    'records_per_page'=> $records_per_page,
+                    'total_records'   => $total_records,
+                    'total_pages'     => $total_pages,
+                ],
+                'request' => [
+                    'uri'        => $_SERVER['REQUEST_URI'] ?? null,
+                    'referer'    => $_SERVER['HTTP_REFERER'] ?? null,
+                    'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? null,
+                    'ip'         => $_SERVER['REMOTE_ADDR'] ?? null,
+                    'method'     => $_SERVER['REQUEST_METHOD'] ?? null,
+                ],
+            ];
+
+            // แนะนำใช้ action คงที่ + entity_type ชัดเจน
+            add_activity_log($conn, [
+                'action'      => 'visit_page',
+                'entity_type' => 'payroll_list',
+                'entity_id'   => null,
+                'details'     => $visit_details
+            ]);
+        } catch (Throwable $e) {
+            // ถ้า log ล้มเหลว ไม่รบกวนผู้ใช้
+            error_log('visit payroll_list log error: '.$e->getMessage());
+        }
+    ?>
+
 </head>
 <body>
     <?php include_once('widget/navbar.php'); include_once('widget/sidebar.php'); ?>
@@ -1238,5 +1281,17 @@ try { $departments = fetchAll($dept_sql); } catch (Exception $e) { $departments 
             });
         });
     </script>
+
+
+<?php
+// เปิดทัวร์เมื่อมีพารามิเตอร์ ?tour=list
+$shouldStartTour = isset($_GET['tour']) && $_GET['tour'] === 'list';
+if ($shouldStartTour):
+?>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js@7/minified/introjs.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/intro.js@7/minified/intro.min.js" defer></script>
+  <script src="js/tours/payroll_list.tour.js?v=1" defer></script>
+<?php endif; ?>
+
 </body>
 </html>

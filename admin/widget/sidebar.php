@@ -15,7 +15,7 @@ $current_page = basename($_SERVER['PHP_SELF'], '.php');
 // ใช้ "slug" เป็นคีย์ของเมนู เพื่อเช็คสิทธิ์แสดงผล
 $PERMISSIONS = [
     9999 => ['*'], // superadmin: ทุกอย่าง
-    999  => ['dashboard','users','import_excel','payroll_list','logs','active_sessions','backup','help','contact'],
+    999  => ['dashboard','users','import_excel','payroll_list','active_sessions','backup','help','contact'],
     1    => ['dashboard','import_excel','payroll_list','help','contact'],
 ];
 
@@ -97,12 +97,12 @@ function sectionVisible($slugs = []) {
             <span>เซสชันที่ใช้งาน</span>
         </a>
         <?php endif; ?> -->
-        <?php if (canAccess('system_settings')): ?>
+        <!-- <?php if (canAccess('system_settings')): ?>
         <a href="system_settings.php" class="menu-item <?= isActiveMenu('system_settings') ?>">
             <i class="fas fa-cogs"></i>
             <span>การตั้งค่าระบบ</span>
         </a>
-        <?php endif; ?>
+        <?php endif; ?> -->
         <?php if (canAccess('backup')): ?>
         <a href="backup" class="menu-item <?= isActiveMenu('backup') ?>">
             <i class="fas fa-database"></i>
@@ -115,13 +115,13 @@ function sectionVisible($slugs = []) {
         <?php if (sectionVisible(['help','contact'])): ?>
         <div class="menu-section">ช่วยเหลือ</div>
         <?php if (canAccess('help')): ?>
-        <a href="help.php" class="menu-item <?= isActiveMenu('help') ?>">
+        <a href="tutorial" class="menu-item <?= isActiveMenu('help') ?>">
             <i class="fas fa-question-circle"></i>
             <span>คู่มือการใช้งาน</span>
         </a>
         <?php endif; ?>
         <?php if (canAccess('contact')): ?>
-        <a href="contact.php" class="menu-item <?= isActiveMenu('contact') ?>">
+        <a href="help" class="menu-item <?= isActiveMenu('contact') ?>">
             <i class="fas fa-envelope"></i>
             <span>ติดต่อสนับสนุน</span>
         </a>

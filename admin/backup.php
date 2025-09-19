@@ -1,9 +1,11 @@
 <?php
 // ============================================================
 // backup.php  —  สำรองไฟล์ Excel ที่ใช้ import เงินเดือน (เฉพาะแสดง/ค้นหา/ลบ/ดาวน์โหลด)
+// พร้อมระบบ LOG กิจกรรม
 // ============================================================
 session_start();
 require_once('../config/connect.php');  // ต้องได้ $conn (mysqli)
+require_once('../function/fx_logs.php'); // <-- ใช้บันทึกกิจกรรม
 
 // ---- ตรวจสอบการเข้าสู่ระบบ ----
 if (!isset($_SESSION['login']) || $_SESSION['login'] !== true) {
@@ -64,6 +66,33 @@ function build_where($q, $profile, $pay_period, $canSeeAll, $current_user_id){
     return [$whereSQL,$types,$values];
 }
 
+/* =====================  LOG helper (ไม่ให้รบกวนผู้ใช้)  ===================== */
+function log_backup_activity($action, $details = []) {
+    try {
+        global $conn, $current_user_id;
+        // เก็บข้อมูลแวดล้อมพื้นฐานทุกครั้ง
+        $ctx = [
+            'request' => [
+                'uri'        => $_SERVER['REQUEST_URI']   ?? null,
+                'method'     => $_SERVER['REQUEST_METHOD']?? null,
+                'ip'         => $_SERVER['REMOTE_ADDR']   ?? null,
+                'referer'    => $_SERVER['HTTP_REFERER']  ?? null,
+                'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? null,
+            ],
+        ];
+        $payload = [
+            'action'      => $action,           // เช่น visit_page, backup_list, backup_upload, backup_download, backup_delete
+            'entity_type' => 'backup_excel',
+            'entity_id'   => $details['id'] ?? null,
+            'details'     => array_merge($details, $ctx),
+            'created_by'  => (int)($details['created_by'] ?? $current_user_id),
+        ];
+        add_activity_log($conn, $payload);
+    } catch (Throwable $e) {
+        error_log('[backup.php] log error: '.$e->getMessage());
+    }
+}
+
 // ============================================================
 // ================  โหมด AJAX / API  ========================
 // ============================================================
@@ -73,6 +102,178 @@ if (isset($_GET['ajax'])) {
     @ini_set('display_startup_errors','0');
 
     $ajax = $_GET['ajax'];
+
+    // ------- UPLOAD (รับไฟล์สำรองจาก import_excel.php) -------
+    if ($ajax === 'upload' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        // ปิด error output ปน JSON
+        @ini_set('display_errors','0');
+        @ini_set('display_startup_errors','0');
+
+        $logBase = [
+            'profile'    => safe_str($_POST['profile']      ?? ''),
+            'company'    => safe_str($_POST['company_name'] ?? ''),
+            'unit'       => safe_str($_POST['unit_name']    ?? ''),
+            'department' => safe_str($_POST['department']   ?? ''),
+            'pay_period' => safe_str($_POST['pay_period']   ?? ''),
+            'pay_date'   => safe_str($_POST['pay_date']     ?? ''),
+            'sheet_name' => safe_str($_POST['sheet_name']   ?? ''),
+            'row_count'  => (int)($_POST['row_count']       ?? 0),
+            'store_to_db'=> (int)($_POST['store_to_db']     ?? 0) === 1,
+        ];
+
+        // ตรวจสอบไฟล์
+        if (!isset($_FILES['excel_file']) || !is_array($_FILES['excel_file']) || $_FILES['excel_file']['error'] !== UPLOAD_ERR_OK) {
+            log_backup_activity('backup_upload', $logBase + ['success'=>false,'reason'=>'no_file_or_upload_error']);
+            resp_json(['success'=>false,'message'=>'ไม่พบไฟล์ หรืออัปโหลดไม่สำเร็จ'], 400);
+        }
+
+        $f = $_FILES['excel_file'];
+        $origName = safe_str($f['name']);
+        if (!is_allowed_ext($origName)) {
+            log_backup_activity('backup_upload', $logBase + ['success'=>false,'reason'=>'invalid_extension','original_name'=>$origName]);
+            resp_json(['success'=>false,'message'=>'ชนิดไฟล์ไม่รองรับ (ต้องเป็น .xlsx/.xls/.csv)'], 400);
+        }
+
+        // รับ meta จากฟอร์ม
+        $profile     = $logBase['profile'];
+        $company     = $logBase['company'];
+        $unit        = $logBase['unit'];
+        $department  = $logBase['department'];
+        $pay_period  = $logBase['pay_period']; // YYYY-MM
+        $pay_date    = $logBase['pay_date'];   // YYYY-MM-DD
+        $sheet_name  = $logBase['sheet_name'];
+        $row_count   = $logBase['row_count'];
+        $notes       = safe_str($_POST['notes']        ?? '');
+        $storeBlob   = $logBase['store_to_db'];
+
+        // เตรียมที่เก็บไฟล์
+        $ymdir = year_month_dir();
+        $absDir = ensure_dir($STORAGE_ROOT, $ymdir);
+        if (!$absDir || !is_dir($absDir) || !is_writable($absDir)) {
+            log_backup_activity('backup_upload', $logBase + ['success'=>false,'reason'=>'cannot_create_dir']);
+            resp_json(['success'=>false,'message'=>'ไม่สามารถสร้างโฟลเดอร์สำรองไฟล์ได้'], 500);
+        }
+
+        // คำนวณ checksum
+        $tmpPath  = $f['tmp_name'];
+        $checksum = @hash_file('sha256', $tmpPath) ?: '';
+
+        // กันไฟล์ซ้ำ (ใช้ pay_period + checksum เป็นเกณฑ์หลัก)
+        if ($pay_period !== '' && $checksum !== '') {
+            $sqlDup = "SELECT id FROM tb_backup_payroll WHERE pay_period=? AND checksum_sha256=? LIMIT 1";
+            if ($stmt = $conn->prepare($sqlDup)) {
+                $stmt->bind_param('ss', $pay_period, $checksum);
+                $stmt->execute();
+                $rs = $stmt->get_result();
+                $dup = $rs && $rs->fetch_assoc();
+                $stmt->close();
+                if ($dup) {
+                    log_backup_activity('backup_upload', $logBase + [
+                        'success' => true,
+                        'duplicate' => true,
+                        'id' => (int)$dup['id'],
+                        'original_name' => $origName,
+                        'checksum' => $checksum,
+                    ]);
+                    resp_json(['success'=>true,'duplicate'=>true,'id'=>(int)$dup['id']]);
+                }
+            }
+        }
+
+        // สร้างชื่อไฟล์ปลายทาง + ย้ายไฟล์
+        $serverName = gen_server_filename($origName);
+        $absPath    = rtrim($absDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $serverName;
+
+        if (!@move_uploaded_file($tmpPath, $absPath)) {
+            // fallback: copy
+            if (!@copy($tmpPath, $absPath)) {
+                log_backup_activity('backup_upload', $logBase + ['success'=>false,'reason'=>'save_to_disk_failed','original_name'=>$origName]);
+                resp_json(['success'=>false,'message'=>'บันทึกไฟล์ลงดิสก์ไม่สำเร็จ'], 500);
+            }
+        }
+
+        // เส้นทางเชิงเว็บ (เก็บแบบ relative จากรากโปรเจกต์)
+        // storage/backups/YYYY/MM/filename.ext
+        $relPath = 'storage/backups/' . $ymdir . '/' . $serverName;
+
+        // เตรียมข้อมูล insert
+        $mime      = $f['type'] ?: 'application/octet-stream';
+        $sizeBytes = (int)$f['size'];
+        $uploadedBy = $current_user_id;
+
+        $fileBlob = null;
+        if ($storeBlob) {
+            $fileBlob = @file_get_contents($absPath);
+        }
+
+        // ——— INSERT (จัดรูปแบบใหม่ให้อ่านง่าย และลดความสับสน) ———
+        if ($storeBlob) {
+            $sql = "INSERT INTO tb_backup_payroll(
+                        original_name, file_name, storage_path, mime_type, size_bytes,
+                        checksum_sha256, profile, company_name, unit_name, department,
+                        pay_period, pay_date, sheet_name, row_count, notes,
+                        uploaded_by, uploaded_at, file_blob
+                    ) VALUES (?,?,?,?,?,
+                              ?,?,?,?,?,?,
+                              ?,?,?,?,
+                              ?,NOW(), ?)";
+            $stmt = $conn->prepare($sql);
+            if (!$stmt) { @unlink($absPath); resp_json(['success'=>false,'message'=>'DB prepare failed: '.$conn->error], 500); }
+            $stmt->bind_param(
+                'ssssissssssssssib',
+                $origName, $serverName, $relPath, $mime, $sizeBytes,
+                $checksum, $profile, $company, $unit, $department,
+                $pay_period, $pay_date, $sheet_name, $row_count, $notes,
+                $uploadedBy, $fileBlob
+            );
+        } else {
+            $sql = "INSERT INTO tb_backup_payroll(
+                        original_name, file_name, storage_path, mime_type, size_bytes,
+                        checksum_sha256, profile, company_name, unit_name, department,
+                        pay_period, pay_date, sheet_name, row_count, notes,
+                        uploaded_by, uploaded_at
+                    ) VALUES (?,?,?,?,?,
+                              ?,?,?,?,?,?,
+                              ?,?,?,?,
+                              ?,NOW())";
+            $stmt = $conn->prepare($sql);
+            if (!$stmt) { @unlink($absPath); resp_json(['success'=>false,'message'=>'DB prepare failed: '.$conn->error], 500); }
+            $stmt->bind_param(
+                'ssssissssssssssi',
+                $origName, $serverName, $relPath, $mime, $sizeBytes,
+                $checksum, $profile, $company, $unit, $department,
+                $pay_period, $pay_date, $sheet_name, $row_count, $notes,
+                $uploadedBy
+            );
+        }
+
+        $ok = $stmt->execute();
+        if (!$ok) {
+            @unlink($absPath);
+            $err = $stmt->error;
+            $stmt->close();
+            log_backup_activity('backup_upload', $logBase + [
+                'success'=>false,'reason'=>'db_insert_failed','db_error'=>$err,
+                'original_name'=>$origName,'stored_as'=>$relPath,'checksum'=>$checksum,'size_bytes'=>$sizeBytes
+            ]);
+            resp_json(['success'=>false,'message'=>'DB insert failed: '.$err], 500);
+        }
+        $newId = $stmt->insert_id ?? 0;
+        $stmt->close();
+
+        log_backup_activity('backup_upload', $logBase + [
+            'success'=>true,'id'=>(int)$newId,
+            'original_name'=>$origName,'stored_as'=>$relPath,'checksum'=>$checksum,'size_bytes'=>$sizeBytes
+        ]);
+
+        resp_json([
+            'success'      => true,
+            'id'           => (int)$newId,
+            'originalName' => $origName,
+            'storedAs'     => $relPath,
+            'checksum'     => $checksum,
+        ]);
+    }
 
     // ------- LIST (แบ่งหน้า + ค้นหา) -------
     if ($ajax === 'list') {
@@ -88,9 +289,22 @@ if (isset($_GET['ajax'])) {
         // ----- Count -----
         $sqlCnt = "SELECT COUNT(*) AS total FROM tb_backup_payroll b $whereSQL";
         $stmt = $conn->prepare($sqlCnt);
-        if (!$stmt) resp_json(['success'=>false,'message'=>'DB prepare failed (count): '.$conn->error], 500);
+        if (!$stmt) {
+            log_backup_activity('backup_list', [
+                'success'=>false,'reason'=>'prepare_failed_count',
+                'filters'=>compact('q','profile','pay_period'),'page'=>$page,'per_page'=>$per_page
+            ]);
+            resp_json(['success'=>false,'message'=>'DB prepare failed (count): '.$conn->error], 500);
+        }
         if ($types!=='') $stmt->bind_param($types, ...$values);
-        if (!$stmt->execute()){ $err=$stmt->error; $stmt->close(); resp_json(['success'=>false,'message'=>'DB execute failed (count): '.$err],500); }
+        if (!$stmt->execute()){
+            $err=$stmt->error; $stmt->close();
+            log_backup_activity('backup_list', [
+                'success'=>false,'reason'=>'execute_failed_count','db_error'=>$err,
+                'filters'=>compact('q','profile','pay_period'),'page'=>$page,'per_page'=>$per_page
+            ]);
+            resp_json(['success'=>false,'message'=>'DB execute failed (count): '.$err],500);
+        }
         $res = $stmt->get_result();
         $row = $res ? $res->fetch_assoc() : ['total'=>0];
         $total = (int)($row['total'] ?? 0);
@@ -110,12 +324,31 @@ if (isset($_GET['ajax'])) {
             ORDER BY b.uploaded_at DESC,b.id DESC
             LIMIT $per_page OFFSET $offset";
         $stmt = $conn->prepare($sqlData);
-        if (!$stmt) resp_json(['success'=>false,'message'=>'DB prepare failed (data): '.$conn->error], 500);
+        if (!$stmt) {
+            log_backup_activity('backup_list', [
+                'success'=>false,'reason'=>'prepare_failed_data',
+                'filters'=>compact('q','profile','pay_period'),'page'=>$page,'per_page'=>$per_page,'total'=>$total
+            ]);
+            resp_json(['success'=>false,'message'=>'DB prepare failed (data): '.$conn->error], 500);
+        }
         if ($types!=='') $stmt->bind_param($types, ...$values);
-        if (!$stmt->execute()){ $err=$stmt->error; $stmt->close(); resp_json(['success'=>false,'message'=>'DB execute failed (data): '.$err],500); }
+        if (!$stmt->execute()){
+            $err=$stmt->error; $stmt->close();
+            log_backup_activity('backup_list', [
+                'success'=>false,'reason'=>'execute_failed_data','db_error'=>$err,
+                'filters'=>compact('q','profile','pay_period'),'page'=>$page,'per_page'=>$per_page,'total'=>$total
+            ]);
+            resp_json(['success'=>false,'message'=>'DB execute failed (data): '.$err],500);
+        }
         $res = $stmt->get_result();
         $rows=[]; if ($res) { while($r=$res->fetch_assoc()){ $rows[]=$r; } }
         $stmt->close();
+
+        log_backup_activity('backup_list', [
+            'success'=>true,
+            'filters'=>compact('q','profile','pay_period'),
+            'page'=>$page,'per_page'=>$per_page,'total'=>$total,'returned'=>count($rows)
+        ]);
 
         resp_json([
             'success'=>true,
@@ -130,19 +363,29 @@ if (isset($_GET['ajax'])) {
     // ------- DOWNLOAD -------
     if ($ajax === 'download') {
         $id = (int)($_GET['id'] ?? 0);
-        if ($id <= 0) { http_response_code(400); echo 'Invalid id'; exit; }
+        if ($id <= 0) { 
+            log_backup_activity('backup_download', ['success'=>false,'reason'=>'invalid_id','id'=>$id]);
+            http_response_code(400); echo 'Invalid id'; exit; 
+        }
 
         $stmt = $conn->prepare("SELECT * FROM tb_backup_payroll WHERE id = ?");
-        if (!$stmt) { http_response_code(500); echo 'Prepare failed'; exit; }
+        if (!$stmt) { 
+            log_backup_activity('backup_download', ['success'=>false,'reason'=>'prepare_failed','id'=>$id]);
+            http_response_code(500); echo 'Prepare failed'; exit; 
+        }
         $stmt->bind_param('i', $id);
         $stmt->execute();
         $res = $stmt->get_result();
         $row = $res ? $res->fetch_assoc() : null;
         $stmt->close();
 
-        if (!$row) { http_response_code(404); echo 'Not found'; exit; }
+        if (!$row) { 
+            log_backup_activity('backup_download', ['success'=>false,'reason'=>'not_found','id'=>$id]);
+            http_response_code(404); echo 'Not found'; exit; 
+        }
 
         if (!$canSeeAll && (int)$row['uploaded_by'] !== $current_user_id) {
+            log_backup_activity('backup_download', ['success'=>false,'reason'=>'forbidden','id'=>$id,'uploaded_by'=>$row['uploaded_by']]);
             http_response_code(403); echo 'Forbidden'; exit;
         }
 
@@ -150,6 +393,11 @@ if (isset($_GET['ajax'])) {
         $downloadName = $row['original_name'] ?: $row['file_name'];
 
         if ($path && is_file($path)) {
+            log_backup_activity('backup_download', [
+                'success'=>true,'id'=>$id,'by'=>'disk',
+                'original_name'=>$row['original_name'],'storage_path'=>$row['storage_path'],
+                'size_bytes'=>@filesize($path)
+            ]);
             header('Content-Type: ' . ($row['mime_type'] ?: 'application/octet-stream'));
             header('Content-Length: ' . (string)filesize($path));
             header('Content-Disposition: attachment; filename="'.basename($downloadName).'"');
@@ -157,12 +405,18 @@ if (isset($_GET['ajax'])) {
             exit;
         }
         if (!empty($row['file_blob'])) {
+            log_backup_activity('backup_download', [
+                'success'=>true,'id'=>$id,'by'=>'blob',
+                'original_name'=>$row['original_name'],'storage_path'=>$row['storage_path'],
+                'size_bytes'=>strlen($row['file_blob'])
+            ]);
             header('Content-Type: ' . ($row['mime_type'] ?: 'application/octet-stream'));
             header('Content-Length: ' . strlen($row['file_blob']));
             header('Content-Disposition: attachment; filename="'.basename($downloadName).'"');
             echo $row['file_blob'];
             exit;
         }
+        log_backup_activity('backup_download', ['success'=>false,'reason'=>'file_gone','id'=>$id,'storage_path'=>$row['storage_path']]);
         http_response_code(410); echo 'File no longer available'; exit;
     }
 
@@ -171,18 +425,28 @@ if (isset($_GET['ajax'])) {
         $raw  = file_get_contents('php://input');
         $data = json_decode($raw, true);
         $id   = (int)($data['id'] ?? 0);
-        if ($id <= 0) resp_json(['success'=>false,'message'=>'Invalid id'], 400);
+        if ($id <= 0) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'invalid_id','id'=>$id]);
+            resp_json(['success'=>false,'message'=>'Invalid id'], 400);
+        }
 
         $stmt = $conn->prepare("SELECT * FROM tb_backup_payroll WHERE id = ?");
-        if (!$stmt) resp_json(['success'=>false,'message'=>'Prepare failed'], 500);
+        if (!$stmt) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'prepare_failed_select','id'=>$id]);
+            resp_json(['success'=>false,'message'=>'Prepare failed'], 500);
+        }
         $stmt->bind_param('i', $id);
         $stmt->execute();
         $res = $stmt->get_result();
         $row = $res ? $res->fetch_assoc() : null;
         $stmt->close();
 
-        if (!$row) resp_json(['success'=>false,'message'=>'Not found'], 404);
+        if (!$row) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'not_found','id'=>$id]);
+            resp_json(['success'=>false,'message'=>'Not found'], 404);
+        }
         if (!$canSeeAll && (int)$row['uploaded_by'] !== $current_user_id) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'forbidden','id'=>$id,'uploaded_by'=>$row['uploaded_by']]);
             resp_json(['success'=>false,'message'=>'Forbidden'], 403);
         }
 
@@ -190,12 +454,25 @@ if (isset($_GET['ajax'])) {
         if ($abs && is_file($abs)) @unlink($abs);
 
         $stmt = $conn->prepare("DELETE FROM tb_backup_payroll WHERE id = ?");
-        if (!$stmt) resp_json(['success'=>false,'message'=>'Prepare failed'], 500);
+        if (!$stmt) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'prepare_failed_delete','id'=>$id]);
+            resp_json(['success'=>false,'message'=>'Prepare failed'], 500);
+        }
         $stmt->bind_param('i', $id);
         $ok = $stmt->execute();
         $stmt->close();
 
-        if (!$ok) resp_json(['success'=>false,'message'=>'Delete failed'], 500);
+        if (!$ok) {
+            log_backup_activity('backup_delete', ['success'=>false,'reason'=>'execute_failed_delete','id'=>$id]);
+            resp_json(['success'=>false,'message'=>'Delete failed'], 500);
+        }
+
+        log_backup_activity('backup_delete', [
+            'success'=>true,'id'=>$id,
+            'original_name'=>$row['original_name'],
+            'storage_path'=>$row['storage_path'],
+            'uploaded_by'=>$row['uploaded_by']
+        ]);
         resp_json(['success'=>true,'message'=>'ลบข้อมูลสำเร็จ']);
     }
 
@@ -214,6 +491,13 @@ if ($stmt = $conn->prepare("SELECT DISTINCT pay_period FROM tb_backup_payroll WH
     if ($res) { while($r = $res->fetch_assoc()){ $periods[] = $r; } }
     $stmt->close();
 }
+
+/* ===== LOG: ผู้ใช้เข้าหน้า backup (page view) ===== */
+log_backup_activity('visit_page', [
+    'page'   => 'backup',
+    'filters_default' => true,
+]);
+
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -480,5 +764,12 @@ if ($stmt = $conn->prepare("SELECT DISTINCT pay_period FROM tb_backup_payroll WH
     // init
     document.addEventListener('DOMContentLoaded', ()=> loadList(1));
     </script>
+
+    <?php if (isset($_GET['tour']) && $_GET['tour'] === 'backup'): ?>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js/minified/introjs.min.css">
+        <script src="https://cdn.jsdelivr.net/npm/intro.js/minified/intro.min.js"></script>
+        <script src="js/tours/backup.tour.js"></script>
+    <?php endif; ?>
+
 </body>
 </html>

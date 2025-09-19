@@ -305,7 +305,7 @@ function status_badge($s){
                 <p class="text-muted mb-0">จัดการข้อมูลผู้ใช้งานในระบบ เพิ่ม แก้ไข ควบคุมสิทธิ์การเข้าถึง</p>
             </div>
             <div>
-                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addUserModal">
+                <button type="button" id="btnAddUser" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addUserModal">
                     <i class="fas fa-plus me-2"></i>เพิ่มผู้ใช้งาน
                 </button>
             </div>
@@ -338,7 +338,7 @@ function status_badge($s){
             </div>
             
             <div class="table-controls">
-                <form method="GET" class="row g-3">
+                <form id="usersFilterForm" method="GET" class="row g-3">
                     <div class="col-md-5">
                         <div class="input-group">
                             <span class="input-group-text"><i class="fas fa-search"></i></span>
@@ -370,7 +370,7 @@ function status_badge($s){
             </div>
 
             <div class="table-responsive">
-                <table class="table users-table">
+                <table id="usersTable" class="table users-table">
                     <colgroup>
                         <col class="col-idx">
                         <col class="col-avatar">
@@ -654,5 +654,20 @@ function status_badge($s){
             }
         });
     </script>
+
+    <?php
+    $shouldStartUsersTour = isset($_GET['tour']) && $_GET['tour'] === 'users';
+    ?>
+    <?php if ($shouldStartUsersTour): ?>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js/minified/introjs.min.css">
+        <script src="https://cdn.jsdelivr.net/npm/intro.js/minified/intro.min.js"></script>
+        <script src="js/tours/users.tour.js"></script>
+        <script>
+            document.addEventListener('DOMContentLoaded', () => {
+            startUsersTour();
+            });
+        </script>
+    <?php endif; ?>
+
 </body>
 </html>
