@@ -1,5 +1,5 @@
 <?php
-// admin/dashboard.php (reworked + owner-scope)
+// admin/dashboard.php (reworked + owner-scope + MINEBEA support)
 // Dashboard แสดงสถิติการใช้งานตรวจสลิป + หน่วยงาน + recent activity จากตารางจริง
 // Force Profile Modal: บังคับสำหรับผู้ใช้ที่ user_status = 2 (Pending)
 // เมื่อผู้ใช้เปลี่ยนรหัสผ่าน + อัปโหลดรูปสำเร็จ จะอัปเดต user_status = 1 (Active)
@@ -126,7 +126,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'force
         $stmt->close();
         if (!$ok) { throw new Exception('อัปเดตไม่สำเร็จ'); }
 
-        // อัปเดต session สถานะ (ถ้ามีเก็บไว้)
         $_SESSION['user_status'] = 1;
 
         $resp['success']  = true;
@@ -151,18 +150,24 @@ $userId   = (int)($_SESSION['user_id'] ?? 0);
 
 // ===== Owner-scope helpers =====
 // ถ้า user_type = 1 → เห็นเฉพาะข้อมูลที่ตัวเองสร้าง (created_by = userId)
-// ผูก tb_logs_check_salary ↔ (tb_payroll_data ∪ tb_payroll_hitachi) ด้วย employee_code เพื่อตรวจเจ้าของข้อมูล
+// ผูก tb_logs_check_salary ↔ (tb_payroll_data ∪ tb_payroll_hitachi ∪ tb_payroll_minebea) ด้วย employee_code เพื่อตรวจเจ้าของข้อมูล
 $isOwnerOnly = ($userType === 1);
-$CREATOR_JOIN = "
-  JOIN (
-    SELECT employee_code, created_by
-    FROM tb_payroll_data
-    UNION ALL
-    SELECT employee_code, created_by
-    FROM tb_payroll_hitachi
-  ) p ON p.employee_code = l.employee_code
-";
-$WHERE_CREATOR = $isOwnerOnly ? " AND p.created_by = ? " : "";
+
+// เข้ารหัสการ JOIN เฉพาะตอน owner-only (เพื่อไม่กรองทิ้งสำหรับแอดมิน)
+$CREATOR_JOIN = '';
+$WHERE_CREATOR = '';
+if ($isOwnerOnly) {
+  $CREATOR_JOIN = "
+    JOIN (
+      SELECT employee_code, created_by FROM tb_payroll_data
+      UNION ALL
+      SELECT employee_code, created_by FROM tb_payroll_hitachi
+      UNION ALL
+      SELECT employee_code, created_by FROM tb_payroll_minebea
+    ) p ON p.employee_code = l.employee_code
+  ";
+  $WHERE_CREATOR = " AND p.created_by = ? ";
+}
 
 // ตรวจสถานะโปรไฟล์ของผู้ใช้ปัจจุบัน
 $me_profile = ['password_changed_at' => null, 'user_profile_image' => null, 'user_status' => null];
@@ -187,8 +192,8 @@ $showAdminUI = !$mustCompleteProfile;
  * ########## DATA LAYER ##########
  * - สถิติหลักสำหรับการ์ด/กราฟ (filter ตามเจ้าของเมื่อ type=1)
  * - สถิติด่วน (วันนี้)
- * - Recent activity (tb_logs_check_salary)
- * - Unit summary (รวม tb_payroll_data + tb_payroll_hitachi)
+ * - Recent activity (tb_logs_check_salary) + เติมเลขบัญชีจาก payroll ทั้งหมด (งวดล่าสุดต่อพนักงาน)
+ * - Unit summary (รวม tb_payroll_data + tb_payroll_hitachi + tb_payroll_minebea)
  */
 
 // --- Utility: safe fetch all ---
@@ -204,7 +209,7 @@ function fetch_all_assoc(mysqli_stmt $stmt): array {
 // หากเป็นโหมด "เฉพาะ modal" ก็ข้าม query หนัก ๆ เพื่อความเร็ว
 $login7 = []; $quick = ['users_today'=>0,'views_today'=>0]; $recent = []; $unit_rows = [];
 if ($showAdminUI) {
-    // 1) Login (view slip) last 7 days: sum(view_count) by date
+    // 1) Login (view slip) last 7 days
     try {
         $sql = "
             SELECT DATE(l.last_access_time) AS d, SUM(l.view_count) AS c
@@ -220,7 +225,7 @@ if ($showAdminUI) {
         $login7 = fetch_all_assoc($stmt);
     } catch (Exception $e) { $login7 = []; }
 
-    // 2) Quick stats (today): users_today, total_views_today
+    // 2) Quick stats (today)
     try {
         $sql = "
             SELECT 
@@ -242,12 +247,52 @@ if ($showAdminUI) {
         $stmt->close();
     } catch (Exception $e) { /* keep defaults */ }
 
-    // 3) Recent activity (right sidebar): top 10 latest views
+    // 3) Recent activity (เติมเลขบัญชีด้วย PAYROLL UNION: งวดล่าสุดต่อพนักงาน)
     try {
         $sql = "
-            SELECT l.employee_code, l.employee_name, l.account_number, l.department, l.company_name, l.unit_name, l.view_count, l.last_access_time
+            SELECT 
+              l.employee_code,
+              l.employee_name,
+              COALESCE(l.account_number, pu.account_number) AS account_number,
+              l.department,
+              l.company_name,
+              l.unit_name,
+              l.view_count,
+              l.last_access_time
             FROM tb_logs_check_salary l
             $CREATOR_JOIN
+            LEFT JOIN (
+              -- tb_payroll_data: ล่าสุดต่อพนักงาน
+              SELECT d.employee_code, d.account_number
+              FROM tb_payroll_data d
+              INNER JOIN (
+                SELECT employee_code, MAX(pay_period) AS max_period
+                FROM tb_payroll_data
+                GROUP BY employee_code
+              ) md ON md.employee_code = d.employee_code AND md.max_period = d.pay_period
+
+              UNION ALL
+
+              -- tb_payroll_hitachi: ล่าสุดต่อพนักงาน
+              SELECT h.employee_code, h.account_number
+              FROM tb_payroll_hitachi h
+              INNER JOIN (
+                SELECT employee_code, MAX(pay_period) AS max_period
+                FROM tb_payroll_hitachi
+                GROUP BY employee_code
+              ) mh ON mh.employee_code = h.employee_code AND mh.max_period = h.pay_period
+
+              UNION ALL
+
+              -- tb_payroll_minebea: ล่าสุดต่อพนักงาน (map bank_account_no -> account_number)
+              SELECT m.employee_code, m.bank_account_no AS account_number
+              FROM tb_payroll_minebea m
+              INNER JOIN (
+                SELECT employee_code, MAX(pay_period) AS max_period
+                FROM tb_payroll_minebea
+                GROUP BY employee_code
+              ) mm ON mm.employee_code = m.employee_code AND mm.max_period = m.pay_period
+            ) pu ON pu.employee_code = l.employee_code
             WHERE 1=1
             $WHERE_CREATOR
             ORDER BY l.last_access_time DESC
@@ -264,24 +309,27 @@ if ($showAdminUI) {
             $sql = "
                 SELECT unit_name, COUNT(*) AS cnt FROM (
                     SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name
-                    FROM tb_payroll_data
-                    WHERE created_by = ?
+                    FROM tb_payroll_data WHERE created_by = ?
                     UNION ALL
                     SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name
-                    FROM tb_payroll_hitachi
-                    WHERE created_by = ?
+                    FROM tb_payroll_hitachi WHERE created_by = ?
+                    UNION ALL
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name
+                    FROM tb_payroll_minebea WHERE created_by = ?
                 ) t
                 GROUP BY unit_name
                 ORDER BY cnt DESC, unit_name ASC
             ";
             $stmt = $conn->prepare($sql);
-            $stmt->bind_param('ii', $userId, $userId);
+            $stmt->bind_param('iii', $userId, $userId, $userId);
         } else {
             $sql = "
                 SELECT unit_name, COUNT(*) AS cnt FROM (
                     SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_data
                     UNION ALL
                     SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_hitachi
+                    UNION ALL
+                    SELECT COALESCE(NULLIF(TRIM(unit_name),''),'ไม่ระบุ') AS unit_name FROM tb_payroll_minebea
                 ) t
                 GROUP BY unit_name
                 ORDER BY cnt DESC, unit_name ASC

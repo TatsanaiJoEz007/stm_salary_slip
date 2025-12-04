@@ -14,7 +14,7 @@ $current_page = basename($_SERVER['PHP_SELF'], '.php');
 // ---- Permission Matrix ----
 // ใช้ "slug" เป็นคีย์ของเมนู เพื่อเช็คสิทธิ์แสดงผล
 $PERMISSIONS = [
-    9999 => ['*'], // superadmin: ทุกอย่าง
+    9999 => ['*','problem'], // superadmin: ทุกอย่าง
     999  => ['dashboard','users','import_excel','payroll_list','active_sessions','backup','help','contact'],
     1    => ['dashboard','import_excel','payroll_list','help','contact'],
 ];
@@ -82,6 +82,7 @@ function sectionVisible($slugs = []) {
         <?php endif; ?>
         <?php endif; ?>
 
+
         <!-- ระบบ -->
         <?php if (sectionVisible(['logs','active_sessions','system_settings','backup'])): ?>
         <div class="menu-section">ระบบ</div>
@@ -109,6 +110,15 @@ function sectionVisible($slugs = []) {
             <span>สำรองข้อมูล</span>
         </a>
         <?php endif; ?>
+
+        <?php if (canAccess('problem')): ?>
+        <a href="problem" class="menu-item <?= isActiveMenu('problem') ?>">
+        <i class="fas fa-bug"></i>
+        <span>บันทึกการใช้งาน (ปัญหา)</span>
+        </a>
+        <?php endif; ?>
+        
+
         <?php endif; ?>
 
         <!-- ช่วยเหลือ -->
@@ -133,7 +143,7 @@ function sectionVisible($slugs = []) {
             <div class="version-info">
                 <small class="text-muted">
                     <i class="fas fa-code-branch me-1"></i>
-                    เวอร์ชัน 0.0.9
+                    เวอร์ชัน 1.2.0
                 </small>
             </div>
         </div>

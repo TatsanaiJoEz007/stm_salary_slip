@@ -1,0 +1,15 @@
+Hitachi {
+	
+	1. D	วันเริ่ม	start_date
+	2. K	ชม. วันหยุด_(ชม.)เปลี่ยนเป็นวัน	holiday_hours_to_days
+	3. AA	วันลาป่วย_วัน	sick_days
+	4. AB	วันลาป่วย_บาท	sick_amount
+	5. AD	วันลาพักร้อน_บาท	vacation_amount
+	6. AE	*ลากิจจำเป็น_วัน	business_leave_days
+	7. AF	*ลากิจจำเป็น_บาท	business_leave_amount
+	8. AH	ค่าคลอด_บาท	maternity_fee
+	9. AI	โบนัส_บาท	bonus_amount
+	10. AJ	จ่ายค่าแรง75 %_วัน	pay75_days
+	11. AK	จ่ายค่าแรง75 %_บาท	pay75_amount
+	12. AL	(เบี้ยขยันปี)_บาท	annual_diligence
+	13. AM	รวมรับ	total_income

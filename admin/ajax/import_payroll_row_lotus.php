@@ -3,7 +3,14 @@ ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 error_reporting(E_ALL);
 
+// ===== ตั้ง timezone ฝั่ง PHP =====
+if (!ini_get('date.timezone')) {
+    date_default_timezone_set('Asia/Bangkok');
+}
+
 session_start();
+
+header('Content-Type: application/json; charset=utf-8');
 
 // ===== JSON response helpers =====
 function json_ok($payload = [], $code = 200) {
@@ -17,14 +24,15 @@ function json_fail($code, $msg, $extra = []) {
     exit;
 }
 
-header('Content-Type: application/json; charset=utf-8');
-
 // ===== เชื่อมต่อฐานข้อมูล =====
 try {
     require_once('../../config/connect.php'); // ได้ $conn = new mysqli(...)
     if (!isset($conn) || !($conn instanceof mysqli)) {
         throw new Exception('Invalid DB connection object');
     }
+    // ตั้ง timezone ให้ MySQL กันเหนียว
+    @$conn->query("SET time_zone = '+07:00'");
+
     require_once('../../function/fx_logs.php'); // ฟังก์ชันบันทึกกิจกรรม
 } catch (Throwable $e) {
     json_fail(500, 'Database connection failed');
@@ -64,6 +72,84 @@ if (empty($data)) {
     ]);
 }
 
+/**
+ * ===== Helpers สำหรับดึงค่า/แปลงวันที่ (กันวันถอย) =====
+ */
+function sval($k, $def = '') {
+    global $data;
+    $v = $data[$k] ?? $def;
+    if ($v === null) return null;
+    return trim((string)$v);
+}
+
+/**
+ * แปลงเลข serial ของ Excel (ระบบ 1900) เป็น 'Y-m-d' แบบไม่ถอยวัน
+ * - Excel (Windows/1900) base = 1899-12-30
+ */
+function excel_serial_to_ymd($serial) {
+    try {
+        $serial = (int)$serial;
+        if ($serial <= 0) return null;
+        // base date ที่นิยมใช้ (ชดเชย leap bug ของ Excel)
+        $base = new DateTimeImmutable('1899-12-30', new DateTimeZone('Asia/Bangkok'));
+        $dt   = $base->modify("+{$serial} days");
+        return $dt ? $dt->format('Y-m-d') : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * แปลงค่าวันที่จาก payload ให้เป็น 'Y-m-d' ตามเวลาไทย (Asia/Bangkok)
+ * รองรับ:
+ *  - ตัวเลขล้วน => excel serial
+ *  - dd/mm/YYYY
+ *  - ISO string ที่มี 'T' (เช่น 2023-01-23T17:00:00.000Z) -> แปลงเป็นเวลาไทยแล้วตัดเป็น date-only
+ *  - อื่น ๆ ที่ strtotime อ่านได้ (รวม YYYY-MM-DD)
+ * คืนค่า null เมื่อว่าง
+ */
+function date_only_th($key) {
+    $v = sval($key, '');
+    if ($v === '' || $v === null) return null;
+
+    // (1) excel serial
+    if (preg_match('/^\d{3,6}$/', $v)) {
+        $ymd = excel_serial_to_ymd($v);
+        if ($ymd) return $ymd;
+    }
+
+    // (2) dd/mm/YYYY
+    if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/', $v, $m)) {
+        $d  = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+        $mo = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+        $y  = $m[3];
+        return "$y-$mo-$d";
+    }
+
+    // (3) ISO ที่มี 'T'
+    if (strpos($v, 'T') !== false) {
+        try {
+            $tz = new DateTimeZone('Asia/Bangkok');
+            $dt = new DateTimeImmutable($v);   // parse ISO + offset ถ้ามี
+            $local = $dt->setTimezone($tz);    // แปลงเป็นเวลาไทย
+            return $local->format('Y-m-d');    // เอาเฉพาะ date
+        } catch (Throwable $e) {
+            // ตกไปใช้ strtotime
+        }
+    }
+
+    // (4) อื่น ๆ ที่ strtotime อ่านได้ (รวม YYYY-MM-DD)
+    $ts = strtotime($v);
+    if ($ts !== false) {
+        $dt = new DateTimeImmutable('@'.$ts); // สร้างจาก timestamp (UTC)
+        $dt = $dt->setTimezone(new DateTimeZone('Asia/Bangkok'));
+        return $dt->format('Y-m-d');
+    }
+
+    // ไม่รู้จักรูปแบบ -> คืนค่าดิบ (หลีกเลี่ยงแปลงผิด)
+    return $v;
+}
+
 try {
     // ===== NEW: ผู้ที่ทำการ import =====
     $created_by = (string)($_SESSION['user_id'] ?? '0'); // bind เป็น 's'
@@ -76,92 +162,98 @@ try {
     }
 
     // ===== รับข้อมูลหลักจาก payload =====
-    $employee_code = trim((string)($data['employee_code'] ?? ''));
-    $employee_name = trim((string)($data['employee_name'] ?? ''));
-    $sequence_no   = trim((string)($data['sequence_no']   ?? '0'));
-    $daily_wage    = trim((string)($data['daily_wage']    ?? '0'));
-    $work_days     = trim((string)($data['work_days']     ?? '0'));
-    $work_days_amount = trim((string)($data['work_days_amount'] ?? '0'));
-    $total_income  = trim((string)($data['total_income']  ?? '0'));
-    $total_deduction = trim((string)($data['total_deduction'] ?? '0'));
-    $net_pay       = trim((string)($data['net_pay']       ?? '0'));
-    $account_number = trim((string)($data['account_number'] ?? ''));
-    $department    = trim((string)($data['department']    ?? ''));
-    $pay_period    = trim((string)($data['pay_period']    ?? date('Y-m')));
-    $pay_date      = trim((string)($data['pay_date']      ?? date('Y-m-d')));
+    $employee_code = sval('employee_code');
+    $employee_name = sval('employee_name');
+    $sequence_no   = sval('sequence_no', '0');
+    $daily_wage    = sval('daily_wage', '0');
+    $work_days     = sval('work_days', '0');
+    $work_days_amount = sval('work_days_amount', '0');
+    $total_income  = sval('total_income', '0');
+    $total_deduction = sval('total_deduction', '0');
+    $net_pay       = sval('net_pay', '0');
+    $account_number = sval('account_number', '');
+    $department    = sval('department', '');
 
-    $start_date = isset($data['start_date']) && trim((string)$data['start_date']) !== ''
-        ? trim((string)$data['start_date'])
-        : null;
+    // pay_period ควรเป็น YYYY-MM
+    $pay_period    = sval('pay_period', date('Y-m'));
+
+    // ===== normalize วันให้ไม่ถอย =====
+    $start_date = date_only_th('start_date');                 // null เมื่อว่าง
+    $pay_date   = date_only_th('pay_date') ?: date('Y-m-d');  // default วันนี้ (Asia/Bangkok)
 
     // ===== OT =====
-    $ot_1_hours     = trim((string)($data['ot_1_hours']     ?? '0'));
-    $ot_1_amount    = trim((string)($data['ot_1_amount']    ?? '0'));
-    $ot_1_5_hours   = trim((string)($data['ot_1_5_hours']   ?? '0'));
-    $ot_1_5_amount  = trim((string)($data['ot_1_5_amount']  ?? '0'));
-    $ot_2_hours     = trim((string)($data['ot_2_hours']     ?? '0'));
-    $ot_2_amount    = trim((string)($data['ot_2_amount']    ?? '0'));
-    $ot_3_hours     = trim((string)($data['ot_3_hours']     ?? '0'));
-    $ot_3_amount    = trim((string)($data['ot_3_amount']    ?? '0'));
+    $ot_1_hours     = sval('ot_1_hours', '0');
+    $ot_1_amount    = sval('ot_1_amount', '0');
+    $ot_1_5_hours   = sval('ot_1_5_hours', '0');
+    $ot_1_5_amount  = sval('ot_1_5_amount', '0');
+    $ot_2_hours     = sval('ot_2_hours', '0');
+    $ot_2_amount    = sval('ot_2_amount', '0');
+    $ot_3_hours     = sval('ot_3_hours', '0');
+    $ot_3_amount    = sval('ot_3_amount', '0');
 
     // ===== หัก =====
-    $social_security = trim((string)($data['social_security'] ?? '0'));
-    $student_loan    = trim((string)($data['student_loan']    ?? '0'));
-    $advance_payment = trim((string)($data['advance_payment'] ?? '0'));
-    $medical_checkup = trim((string)($data['medical_checkup'] ?? '0'));
+    $social_security = sval('social_security', '0');
+    $student_loan    = sval('student_loan', '0');
+    $advance_payment = sval('advance_payment', '0');
+    $medical_checkup = sval('medical_checkup', '0');
 
     // ===== เบี้ย/สวัสดิการย่อย =====
-    $shift_a_26  = trim((string)($data['shift_a_26']  ?? '0'));
-    $shift_b_45  = trim((string)($data['shift_b_45']  ?? '0'));
-    $shift_c_90  = trim((string)($data['shift_c_90']  ?? '0'));
-    $shift_d_49  = trim((string)($data['shift_d_49']  ?? '0'));
-    $shift_n_113 = trim((string)($data['shift_n_113'] ?? '0'));
+    $shift_a_26  = sval('shift_a_26', '0');
+    $shift_b_45  = sval('shift_b_45', '0');
+    $shift_c_90  = sval('shift_c_90', '0');
+    $shift_d_49  = sval('shift_d_49', '0');
+    $shift_n_113 = sval('shift_n_113', '0');
 
-    $cost_of_living      = trim((string)($data['cost_of_living']      ?? '0'));
-    $driving_allowance   = trim((string)($data['driving_allowance']   ?? '0'));
-    $diligence_allowance_day  = trim((string)($data['diligence_allowance_day']  ?? ($data['diligence_allowance'] ?? '0')));
-    $diligence_allowance_week = trim((string)($data['diligence_allowance_week'] ?? ($data['weekly_diligence']    ?? '0')));
+    $cost_of_living      = sval('cost_of_living', '0');
+    $driving_allowance   = sval('driving_allowance', '0');
+    $diligence_allowance_day  = sval('diligence_allowance_day',  sval('diligence_allowance', '0'));
+    $diligence_allowance_week = sval('diligence_allowance_week', sval('weekly_diligence', '0'));
 
-    $special_diligence   = trim((string)($data['special_diligence']   ?? '0'));
-    $meal_allowance      = trim((string)($data['meal_allowance']      ?? ($data['lunch_allowance'] ?? '0')));
-    $covid_support       = trim((string)($data['covid_support']       ?? '0'));
-    $frozen_allowance    = trim((string)($data['frozen_allowance']    ?? '0'));
-    $other_diligence     = trim((string)($data['other_diligence']     ?? '0'));
-    $allowance           = trim((string)($data['allowance']           ?? '0'));
+    $special_diligence   = sval('special_diligence', '0');
+    $meal_allowance      = sval('meal_allowance', sval('lunch_allowance', '0'));
+    $covid_support       = sval('covid_support', '0');
+    $frozen_allowance    = sval('frozen_allowance', '0');
+    $other_diligence     = sval('other_diligence', '0');
+    $allowance           = sval('allowance', '0');
 
     // คอลัมน์ใหม่
-    $shift_dn_tn_ac_amount  = trim((string)($data['shift_dn_tn_ac_amount']  ?? '0'));
-    $shift_tab_bc_am_amount = trim((string)($data['shift_tab_bc_am_amount'] ?? '0'));
-    $transport_allowance    = trim((string)($data['transport_allowance']    ?? '0'));
+    $shift_dn_tn_ac_amount  = sval('shift_dn_tn_ac_amount', '0');
+    $shift_tab_bc_am_amount = sval('shift_tab_bc_am_amount', '0');
+    $transport_allowance    = sval('transport_allowance', '0');
 
     // วันลา
-    $sick_days        = trim((string)($data['sick_days']        ?? ($data['sick_day'] ?? '0')));
-    $sick_amount      = trim((string)($data['sick_amount']      ?? '0'));
-    $vacation_days    = trim((string)($data['vacation_days']    ?? '0'));
-    $vacation_amount  = trim((string)($data['vacation_amount']  ?? '0'));
+    $sick_days        = sval('sick_days', sval('sick_day', '0'));
+    $sick_amount      = sval('sick_amount', '0');
+    $vacation_days    = sval('vacation_days', '0');
+    $vacation_amount  = sval('vacation_amount', '0');
 
     // โควิด/ประเพณี
-    $covid_quarantine_days   = trim((string)($data['covid_quarantine_days']   ?? '0'));
-    $covid_quarantine_amount = trim((string)($data['covid_quarantine_amount'] ?? '0'));
-    $tradition_days          = trim((string)($data['tradition_days']          ?? '0'));
-    $tradition_amount        = trim((string)($data['tradition_amount']        ?? '0'));
+    $covid_quarantine_days   = sval('covid_quarantine_days', '0');
+    $covid_quarantine_amount = sval('covid_quarantine_amount', '0');
+    $tradition_days          = sval('tradition_days', '0');
+    $tradition_amount        = sval('tradition_amount', '0');
 
     // ลงชื่อ
-    $signature_status = trim((string)($data['signature_status'] ?? '0'));
+    $signature_status = sval('signature_status', '0');
 
     // ฟิลด์หัวเอกสาร/บริษัท
-    $company_name     = trim((string)($data['company_name'] ?? ''));
-    $unit_name        = trim((string)($data['unit_name'] ?? ($data['company_department'] ?? '')));
-    $employee_contact = trim((string)($data['employee_contact'] ?? ($data['contact_person'] ?? '')));
+    $company_name     = sval('company_name', '');
+    $unit_name        = sval('unit_name', sval('company_department', ''));
+    $employee_contact = sval('employee_contact', sval('contact_person', ''));
 
-    // titles
-    $pay_period_title = isset($data['pay_period_title']) && trim((string)$data['pay_period_title']) !== ''
-        ? trim((string)$data['pay_period_title'])
-        : (preg_match('/^\d{4}-\d{2}$/', $pay_period) ? ($pay_period . '-01') : null);
+    // ===== titles (normalize แบบเดียวกับ Hitachi) =====
+    $pay_period_title = sval('pay_period_title', '');
+    if ($pay_period_title === '' && preg_match('/^\d{4}-\d{2}$/', $pay_period)) {
+        // ถ้าไม่ได้ส่งมา ให้ fallback เป็นวันแรกของเดือน (เหมือน Hitachi)
+        $pay_period_title = $pay_period . '-01';
+    } else {
+        // เผื่อส่งมาเป็น dd/mm/yyyy หรือ ISO
+        $tmp = date_only_th('pay_period_title');
+        if (!empty($tmp)) $pay_period_title = $tmp;
+        if ($pay_period_title === '') $pay_period_title = null;
+    }
 
-    $pay_date_title = isset($data['pay_date_title']) && trim((string)$data['pay_date_title']) !== ''
-        ? trim((string)$data['pay_date_title'])
-        : ($pay_date ?: null);
+    $pay_date_title = date_only_th('pay_date_title') ?: ($pay_date ?: null);
 
     // ===== ตรวจว่ามีอยู่แล้วหรือยัง =====
     $check_sql = "SELECT id FROM tb_payroll_data WHERE employee_code = ? AND pay_period = ? LIMIT 1";

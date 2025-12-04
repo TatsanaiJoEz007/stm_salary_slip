@@ -4,7 +4,7 @@ session_start();
 
 // Include database connection
 require_once('../config/connect.php');
-require_once('../function/fx_logs.php'); // เพิ่ม
+require_once('../function/fx_logs.php'); // เพิ่มใช้บันทึกกิจกรรม
 
 // ตรวจสอบการเข้าสู่ระบบ
 if (!isset($_SESSION['login']) || $_SESSION['login'] !== true) {
@@ -18,17 +18,19 @@ if (!in_array($_SESSION['user_type'], $allowed_user_types)) {
     exit;
 }
 
-
+// Log visit
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-  add_activity_log($conn, [
-    'action'      => 'visit_import_excel',
-    'entity_type' => 'import excel page',
-    'entity_id'   => null,
-    'details'     => [
-      'path'  => $_SERVER['REQUEST_URI'] ?? 'admin/import_excel.php',
-      'query' => $_GET
-    ]
-  ]);
+  if (function_exists('add_activity_log')) {
+    add_activity_log($conn, [
+      'action'      => 'visit_import_excel',
+      'entity_type' => 'import excel page',
+      'entity_id'   => null,
+      'details'     => [
+        'path'  => $_SERVER['REQUEST_URI'] ?? 'admin/import_excel.php',
+        'query' => $_GET
+      ]
+    ]);
+  }
 }
 ?>
 <!DOCTYPE html>
@@ -37,12 +39,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Import ไฟล์เงินเดือน Excel - STM Salary Slip</title>
+
+    <!-- Vendor CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="icon" href="../assets/img/logo.png" type="image/x-icon">
+
+    <!-- Vendor JS (head safe) -->
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <link rel="icon" href="../assets/img/logo.png" type="image/x-icon">
 
     <style>
         :root {
@@ -111,41 +117,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         .btn-outline-primary { border: 2px solid #007bff; color: #007bff; background: transparent; padding: 0.5rem 1.5rem; border-radius: 8px; font-weight: 500; transition: all 0.3s ease; }
         .btn-outline-primary:hover { background: #007bff; color: white; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0,123,255,0.3); }
         .btn-outline-secondary { border: 2px solid #6c757d; color: #6c757d; background: transparent; padding: 0.75rem 1.5rem; border-radius: 8px; font-weight: 500; transition: all 0.3s ease; }
-        .btn-outline-secondary:hover { background: #6c757d; color: white; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(108,117,125,0.3); }
         .btn-secondary { background: linear-gradient(135deg, #6c757d 0%, #5a6169 100%); border: none; color: white; padding: 0.875rem 2rem; border-radius: 12px; font-weight: 600; transition: all 0.3s ease; }
-        .btn-secondary:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(108,117,125,0.3); }
         .step-indicator{ display:flex; justify-content:center; margin-bottom:3rem; background: white; padding: 2rem; border-radius: var(--border-radius); box-shadow: var(--card-shadow); }
         .step{ display:flex; align-items:center; position:relative; padding:0 1.5rem; transition: all 0.3s ease; }
         .step:not(:last-child)::after{ content:''; position:absolute; right:-1.5rem; top:50%; transform:translateY(-50%); width:3rem; height:3px; background: linear-gradient(90deg, #dee2e6 0%, #f8f9fa 100%); z-index:1; border-radius: 2px; }
         .step.active::after{ background: linear-gradient(90deg, var(--primary-red) 0%, #ff6b6b 100%); }
         .step.completed::after{ background: linear-gradient(90deg, #28a745 0%, #34ce57 100%); }
         .step-number{ width:50px; height:50px; border-radius:50%; background: linear-gradient(135deg, #dee2e6 0%, #f8f9fa 100%); color:#6c757d; display:flex; align-items:center; justify-content:center; font-weight:700; margin-right:1rem; z-index:2; position: relative; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
-        .step-number::before { content: ''; position: absolute; inset: -2px; border-radius: 50%; background: linear-gradient(45deg, transparent, rgba(199,0,0,0.3), transparent); opacity: 0; transition: opacity 0.3s ease; }
-        .step.active .step-number{ background: linear-gradient(135deg, var(--primary-red) 0%, #ff6b6b 100%); color:#fff; transform: scale(1.1); box-shadow: 0 6px 20px rgba(199,0,0,0.3); }
-        .step.active .step-number::before { opacity: 1; }
+        .step.active .step-number{ background: linear-gradient(135deg, #c70000 0%, #ff6b6b 100%); color:#fff; transform: scale(1.1); box-shadow: 0 6px 20px rgba(199,0,0,0.3); }
         .step.completed .step-number{ background: linear-gradient(135deg, #28a745 0%, #34ce57 100%); color:#fff; box-shadow: 0 6px 20px rgba(40,167,69,0.3); }
-        .step span { font-weight: 500; color: #6c757d; transition: color 0.3s ease; }
-        .step.active span, .step.completed span { color: #2c3e50; font-weight: 600; }
-        .validation-message{ padding:.75rem 1rem; border-radius:8px; margin-bottom:1rem }
-        .validation-success{ background:rgba(40,167,69,.1); border:1px solid #28a745; color:#155724 }
-        .validation-error{ background:rgba(220,53,69,.1); border:1px solid #dc3545; color:#721c24 }
-        .validation-warning{ background:rgba(255,193,7,.1); border:1px solid #ffc107; color:#856404 }
+        .step span { font-weight: 500; color: #6c757d; }
         .summary-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem; margin-bottom: 2rem; }
-        .stat-card { background: linear-gradient(135deg, #fff 0%, #f8f9fa 100%); border-radius: 12px; padding: 1.5rem; text-align: center; border: 1px solid rgba(0,0,0,0.05); transition: all 0.3s ease; position: relative; overflow: hidden; }
-        .stat-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, var(--primary-red), #ff6b6b); }
-        .stat-card:hover { transform: translateY(-5px); box-shadow: 0 15px 30px rgba(0,0,0,0.1); }
-        .stat-card .h4 { color: var(--primary-red); font-weight: 700; margin-bottom: 0.5rem; font-size: 2rem; }
-        .stat-card .text-muted { color: #6c757d !important; font-weight: 500; font-size: 0.9rem; }
-        .company-info-card { background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%); border-radius: 12px; padding: 2rem; margin-bottom: 2rem; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid rgba(0,0,0,0.05); border-left: 4px solid var(--primary-red); }
-        .company-info-card h6 { color: var(--primary-red); font-weight: 600; margin-bottom: 1.5rem; font-size: 1.1rem; }
-        .notification-dropdown { width: 320px; max-height: 400px; overflow-y: auto; }
-        .notification-icon { width: 35px; height: 35px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; margin-right: 0.75rem; font-size: 0.8rem; }
-        .notification-content { flex: 1; }
-        .notification-title { font-weight: 500; font-size: 0.9rem; margin-bottom: 0.25rem; }
-        .notification-time { font-size: 0.8rem; color: #6c757d; }
-        .user-dropdown { width: 280px; }
-        .profile-card { background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%); border-radius: 12px; padding: 2rem; margin-bottom: 2rem; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid rgba(0,0,0,0.05); border-left: 4px solid #007bff; }
-        .profile-card h6 { color: #007bff; font-weight: 600; margin-bottom: 1.5rem; font-size: 1.1rem; }
+        .stat-card { background: linear-gradient(135deg, #fff 0%, #f8f9fa 100%); border-radius: 12px; padding: 1.5rem; text-align: center; border: 1px solid rgba(0,0,0,0.05); position: relative; overflow: hidden; }
+        .company-info-card { background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%); border-radius: 12px; padding: 2rem; margin-bottom: 2rem; box-shadow: var(--card-shadow); border: 1px solid rgba(0,0,0,0.05); border-left: 4px solid var(--primary-red); }
         @media (max-width: 768px) { 
             .main-content { margin-left: 0; padding: 1rem; }
             .topbar .search-box { display: none; }
@@ -159,6 +143,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       include_once('widget/navbar.php'); 
       include_once('widget/sidebar.php'); 
     ?>
+
     <main class="main-content">
         <div class="page-header d-flex justify-content-between align-items-center">
             <div>
@@ -235,19 +220,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     </div>
                     <div class="col-md-6">
                         <label class="form-label">หน่วยงาน <span class="text-danger">*</span></label>
+                        <!-- คุณสามารถเพิ่ม <input id="unitName"> ใหม่ได้ โค้ดจะอ่านจาก id นี้ก่อน -->
                         <input type="text" id="departmentInput" class="form-control" 
                                placeholder="เช่น คลังสินค้าโลตัส ขอนแก่น" 
                                value="คลังสินค้าโลตัส ขอนแก่น" required />
                     </div>
+
+                    <!-- ประจำงวดแบบช่วงวันที่ -->
                     <div class="col-md-3">
-                        <label class="form-label">ประจำงวด <span class="text-danger">*</span></label>
-                        <input type="date" id="payPeriodDateInput" class="form-control" required />
+                        <label class="form-label">ประจำงวด (เริ่ม) <span class="text-danger">*</span></label>
+                        <input type="date" id="payPeriodStartInput" class="form-control" required />
                     </div>
+                    <div class="col-md-3">
+                        <label class="form-label">ประจำงวด (สิ้นสุด) <span class="text-danger">*</span></label>
+                        <input type="date" id="payPeriodEndInput" class="form-control" required />
+                    </div>
+
                     <div class="col-md-3">
                         <label class="form-label">จ่ายวันที่ <span class="text-danger">*</span></label>
                         <input type="date" id="payDateInput" class="form-control" required />
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-3">
                         <label class="form-label">ติดต่อพนักงาน</label>
                         <input type="text" id="contactPersonInput" class="form-control" 
                                placeholder="เช่น นางสาว สมหวัง ใจดี" />
@@ -256,7 +249,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 <div class="row mt-3">
                     <div class="col-md-6">
                         <div class="alert alert-info mb-0" style="background: linear-gradient(135deg, rgba(0,123,255,.08) 0%, rgba(33,150,243,.05) 100%); border-left: 4px solid #007bff; border-radius: 8px;">
-                            <small><i class="fas fa-info-circle me-1"></i>ระบบจะสร้าง Pay Period อัตโนมัติจาก <strong>ประจำงวด</strong> เป็นรูปแบบ <strong>YYYY-MM</strong></small>
+                            <small><i class="fas fa-info-circle me-1"></i>
+                                ระบบจะแสดง <strong>Pay Period</strong> ในรูปแบบ <strong>YYYY/MM/DD - YYYY/MM/DD</strong> จากช่วงวันที่ด้านบน
+                            </small>
                         </div>
                     </div>
                     <div class="col-md-6">
@@ -268,7 +263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 </div>
             </div>
 
-            <!-- NEW: Profile Selection -->
+            <!-- Profile Selection -->
             <div class="profile-card">
                 <h6><i class="fas fa-cogs me-2"></i>การตั้งค่าโปรไฟล์การ Import</h6>
                 <div class="row g-3">
@@ -277,8 +272,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                             โปรไฟล์การ Mapping <span class="text-danger">*</span>
                         </label>
                         <select id="mappingProfile" class="form-select">
-                            <option value="lotus" selected>Lotus</option>
+                            <option value="lotus">Lotus</option>
                             <option value="hitachi">Hitachi</option>
+                            <option value="mid" selected>Mid</option>
                         </select>
                         <small class="text-muted">
                             <i class="fas fa-info-circle me-1"></i>ระบบจะโหลดกฎการแม็พและตั้งค่าปลายทางนำเข้าตามโปรไฟล์ที่เลือก
@@ -331,44 +327,99 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         </div>
     </main>
 
-    <script 
-        src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js">
-    </script>
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- ====== Global flags for mapping UI ====== -->
     <script>
-        // บังคับให้สคริปต์ mapping ใช้โหมดอัตโนมัติ
         window.MAP_AUTO = true;            // เปิด Auto เสมอ
-        window.MAP_AUTO_THRESHOLD = 0.0;   // ให้เดาได้นิดเดียวก็ผ่าน (ซ่อน UI mapping และแสดงสรุปแทน)
+        window.MAP_AUTO_THRESHOLD = 0.0;   // เดานิดเดียวก็ผ่าน
     </script>
 
-    <!-- ====== สคริปต์หลักของหน้า (แบบไดนามิก) ====== -->
+    <!-- ====== Main JS ====== -->
     <script>
-        // ====== Import Excel (ก่อนSlip) - Pure JS ======
+        /* ================= โปรไฟล์ + ชื่อชีตที่อนุญาต ================= */
+        const SHEET_NAME_BY_PROFILE = { 
+            lotus:   'Webslip_Lotus', 
+            hitachi: 'Webslip_Hitachi',
+            mid:     'Webslip_Mid'
+        };
+        const SHEET_ALIASES = {
+            mid: ['Webslip_Mid','Mid']
+        };
+
+        function detectProfileFromSheet(sheetName){
+            const s = String(sheetName||'').toLowerCase();
+            if (s.includes('hitachi')) return 'hitachi';
+            if (s.includes('mid')) return 'mid';
+            return 'lotus';
+        }
+
+        function sheetExists(nameList, candidates){
+            for (const c of candidates) {
+                if (nameList.includes(c)) return c;
+            }
+            // เผื่อกรณีมีชื่อคล้าย ๆ
+            const lower = nameList.map(n=>String(n).toLowerCase());
+            for (const c of candidates){
+                const cl = c.toLowerCase();
+                const found = lower.find(n => n.includes(cl));
+                if (found) return nameList[lower.indexOf(found)];
+            }
+            return null;
+        }
+
+        function pickTargetSheetName() {
+            if (!workbook || !Array.isArray(workbook.SheetNames)) {
+                throw new Error('ไม่พบข้อมูลชีตในไฟล์');
+            }
+            const names = workbook.SheetNames;
+
+            const hasLotus   = !!sheetExists(names, ['Webslip_Lotus','Lotus']);
+            const hasHitachi = !!sheetExists(names, ['Webslip_Hitachi','Hitachi']);
+            const midSheet = sheetExists(names, SHEET_ALIASES.mid || ['Webslip_Mid','Mid']);
+
+            // ถ้ามีหลายชีต พร้อมกัน ให้เลือกตามโปรไฟล์ที่ตั้งไว้
+            if ((hasLotus || hasHitachi || midSheet)) {
+                const want = SHEET_NAME_BY_PROFILE[currentProfile] || 'Webslip_Lotus';
+                if (currentProfile === 'mid' && midSheet) return midSheet;
+                if (currentProfile === 'hitachi' && hasHitachi) return 'Webslip_Hitachi';
+                if (currentProfile === 'lotus'   && hasLotus)   return 'Webslip_Lotus';
+                // ถ้าโปรไฟล์กับชีตไม่ตรง ลองเดาตามที่มี
+                if (hasHitachi) return 'Webslip_Hitachi';
+                if (midSheet) return midSheet;
+                if (hasLotus) return 'Webslip_Lotus';
+            }
+
+            throw new Error('ไม่พบชีตที่อนุญาต กรุณาใช้ชีตชื่อ "Webslip_Lotus", "Webslip_Hitachi" หรือ "Webslip_Mid"');
+        }
+
+        // ====== State ======
         let workbook = null;
         let excelData = null;
         let fieldMapping = {};
         window.excelMeta = null;
 
-        // ====== \u2795 ตัวแปรสำหรับสำรองไฟล์ ======
-        window._selectedFile = null;  // เก็บไฟล์ excel ที่ผู้ใช้เลือก
-        window._backupId = null;      // id จาก backup.php
-        window._backupDone = false;   // สำรองเสร็จหรือยัง
+        // สำรองไฟล์
+        window._selectedFile = null;
+        window._backupId = null;
+        window._backupDone = false;
 
-        // ===== NEW: โปรไฟล์ / การโหลด mapping script / ปลายทาง AJAX =====
-        let currentProfile = 'lotus'; // ค่าเริ่มต้น
-        let mappingScriptsLoaded = { lotus: false, hitachi: false };
-
+        // โปรไฟล์ / mapping scripts / endpoints
+        let currentProfile = 'mid'; // << ค่าเริ่มต้น Mid
+        let mappingScriptsLoaded = { lotus: false, hitachi: false, mid: false };
         const IMPORT_ENDPOINTS = {
             lotus:   'ajax/import_payroll_row_lotus.php',
-            hitachi: 'ajax/import_payroll_row_hitachi.php'
+            hitachi: 'ajax/import_payroll_row_hitachi.php',
+            mid:     'ajax/import_payroll_row_mid.php'
         };
 
         function loadMappingScript(profile) {
             return new Promise((resolve, reject) => {
                 if (mappingScriptsLoaded[profile]) return resolve();
-                const src =
-                    profile === 'hitachi'
-                        ? 'js/mapping_hitachi.js?v=1'
-                        : 'js/mapping_lotus.js?v=1';
+                const src = profile === 'hitachi'
+                    ? 'js/mapping_hitachi.js?v=1'
+                    : (profile === 'mid' ? 'js/mapping_mid.js?v=5' : 'js/mapping_lotus.js?v=1');
                 const s = document.createElement('script');
                 s.src = src;
                 s.onload = () => { mappingScriptsLoaded[profile] = true; resolve(); };
@@ -380,43 +431,115 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         function getImportEndpoint() {
             return IMPORT_ENDPOINTS[currentProfile] || IMPORT_ENDPOINTS.lotus;
         }
-        // ===== END NEW =====
 
-        // ===== Helper: Date / Number / Display Text =====
+        /* ===== Helper: Date / Number / Display Text (SAFE, no UTC shift) ===== */
+
+        // คืนค่า YYYY-MM-DD โดยไม่แตะ UTC เลย
+        function formatYMDLocalFromParts(y, m, d){
+          const yy = String(y).padStart(4,'0');
+          const mm = String(m).padStart(2,'0');
+          const dd = String(d).padStart(2,'0');
+          return `${yy}-${mm}-${dd}`;
+        }
+
+        // Excel serial → YYYY-MM-DD (local) — base 1899-12-30
+        function excelSerialToYMDLocal(serial){
+          const n = Number(serial);
+          if (!isFinite(n) || n <= 0) return null;
+          const base = new Date(1899, 11, 30); // local base
+          base.setDate(base.getDate() + Math.floor(n));
+          return formatYMDLocalFromParts(base.getFullYear(), base.getMonth()+1, base.getDate());
+        }
+
+        // parse "YYYY-MM-DD" แบบไม่ใช้ new Date()
+        function parseYMDStringSafe(s){
+          const m = String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (!m) return null;
+          const y = +m[1], mm = +m[2], dd = +m[3];
+          if (!y || mm<1 || mm>12 || dd<1 || dd>31) return null;
+          return { y, m:mm, d:dd };
+        }
+
+        // parse "DD/MM/YYYY"
+        function parseDMYSlash(s){
+          const m = String(s||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+          if (!m) return null;
+          return { y:+m[3], m:+m[2], d:+m[1] };
+        }
+
+        // รวมทุกกรณี → YYYY-MM-DD (ห้ามใช้ toISOString)
         function toYMD(value){
-            if (!value && value !== 0) return null;
-            if (typeof value === 'number' && isFinite(value)) {
-                const excelEpoch = new Date(Date.UTC(1899,11,30));
-                const d = new Date(excelEpoch.getTime() + value*86400000);
-                return d.toISOString().slice(0,10);
+          if (value==null || value==='') return null;
+
+          // รองรับ serial ที่เป็น "สตริงตัวเลขล้วน 3–6 หลัก"
+          if (typeof value === 'number' && isFinite(value)) {
+            return excelSerialToYMDLocal(value);
+          }
+          if (typeof value === 'string' && /^\d{3,6}$/.test(value.trim())) {
+            return excelSerialToYMDLocal(Number(value.trim()));
+          }
+
+          if (value instanceof Date && !isNaN(value)) {
+            return formatYMDLocalFromParts(value.getFullYear(), value.getMonth()+1, value.getDate());
+          }
+
+          const s = String(value).trim();
+
+          const dmy = parseDMYSlash(s);
+          if (dmy) return formatYMDLocalFromParts(dmy.y, dmy.m, dmy.d);
+
+          const ymd = parseYMDStringSafe(s);
+          if (ymd) return formatYMDLocalFromParts(ymd.y, ymd.m, ymd.d);
+
+          if (s.includes('T')) {
+            const d = new Date(s);
+            if (!isNaN(d)) {
+              return formatYMDLocalFromParts(d.getFullYear(), d.getMonth()+1, d.getDate());
             }
-            const d = new Date(value);
-            return isNaN(d) ? null : d.toISOString().slice(0,10);
+          }
+
+          const d = new Date(s);
+          if (!isNaN(d)) {
+            return formatYMDLocalFromParts(d.getFullYear(), d.getMonth()+1, d.getDate());
+          }
+
+          return null;
         }
 
-        // แปลงสตริงตัวเลขให้ปลอดภัย (ตัดคอมมา/สัญลักษณ์อื่น ๆ ออก)
+        // แสดง YYYY/MM/DD แบบปลอดภัย (ไม่สร้าง Date ถ้าไม่จำเป็น)
+        function toYMDslash(value){
+          const s = String(value||'').trim();
+          const ymd = parseYMDStringSafe(s);
+          if (ymd) return `${String(ymd.y).padStart(4,'0')}/${String(ymd.m).padStart(2,'0')}/${String(ymd.d).padStart(2,'0')}`;
+          const tmp = toYMD(value);
+          return tmp ? tmp.replace(/-/g,'/') : null;
+        }
+
+        // number safety
         function num(v){
-            if (v==null || v==='') return 0;
-            if (typeof v === 'number' && isFinite(v)) return v;
-            const s = String(v).replace(/[^\d.\-]/g,''); // keep only digits, dot, minus
-            const n = parseFloat(s);
-            return isFinite(n) ? n : 0;
+          if (v==null || v==='') return 0;
+          if (typeof v === 'number' && isFinite(v)) return v;
+          const s = String(v).replace(/[^\d.\-]/g,'');
+          const n = parseFloat(s);
+          return isFinite(n) ? n : 0;
         }
 
+        // อ่านข้อความที่ “แสดง” ในเซลล์ (ไว้ดู preview)
         function getCellDisplayText(rowIndex, colIndex){
-            try{
-                const sheetName = workbook.SheetNames.includes('ก่อนSlip') ? 'ก่อนSlip'
-                                : (workbook.SheetNames.includes('ตัวรวม') ? 'ตัวรวม' : workbook.SheetNames[0]);
-                const sheet = workbook.Sheets[sheetName];
-                const addr = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
-                const cell = sheet[addr];
-                if (cell && typeof cell.w === 'string' && cell.w.trim()!=='') return cell.w.trim();
-            }catch(e){}
-            const v = (excelData[rowIndex] && excelData[rowIndex][colIndex]);
-            return (v==null) ? '' : String(v);
+          try{
+            const sheetName = (window.excelMeta && window.excelMeta.sheetName)
+              ? window.excelMeta.sheetName
+              : (workbook?.SheetNames?.[0] || '');
+            const sheet = workbook.Sheets[sheetName];
+            const addr = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
+            const cell = sheet[addr];
+            if (cell && typeof cell.w === 'string' && cell.w.trim()!=='') return cell.w.trim();
+          }catch(e){}
+          const v = (excelData[rowIndex] && excelData[rowIndex][colIndex]);
+          return (v==null) ? '' : String(v);
         }
 
-        // ===== File upload handling =====
+        /* ============= File upload handling ============= */
         const uploadZone = document.getElementById('uploadZone');
         const fileInput = document.getElementById('fileInput');
 
@@ -430,7 +553,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         }
 
         function handleFile(file) {
-            // \u2795 reset สถานะสำรองเมื่อเลือกไฟล์ใหม่
             window._selectedFile = file;
             window._backupId = null;
             window._backupDone = false;
@@ -447,7 +569,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             const reader = new FileReader();
             reader.onload = function(e) {
                 try {
-                    workbook = XLSX.read(e.target.result, { type: 'binary', cellStyles: true, cellFormulas: true, cellDates: true });
+                    // FIX: ไม่ให้ XLSX แปลงเป็น Date object อัตโนมัติ เพื่อกันเลื่อนวัน
+                    workbook = XLSX.read(e.target.result, { type: 'binary', cellStyles: true, cellFormulas: true, cellDates: false });
                     analyzeFile();
                 } catch (error) {
                     Swal.fire({ title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถอ่านไฟล์ Excel ได้: ' + error.message, icon: 'error', confirmButtonColor: '#c70000' });
@@ -458,17 +581,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
         function analyzeFile() {
             try {
-                let targetSheet = null;
-                let sheetName = '';
-                if (workbook.SheetNames.includes('ก่อนSlip')) { targetSheet = workbook.Sheets['ก่อนSlip']; sheetName = 'ก่อนSlip'; }
-                else if (workbook.SheetNames.includes('ตัวรวม')) { targetSheet = workbook.Sheets['ตัวรวม']; sheetName = 'ตัวรวม'; }
-                else { targetSheet = workbook.Sheets[workbook.SheetNames[0]]; sheetName = workbook.SheetNames[0]; }
+                // เลือกชีตบังคับ
+                const sheetName  = pickTargetSheetName();
+                const targetSheet = workbook.Sheets[sheetName];
 
-                // IMPORTANT: raw:true -> รับค่า number ดิบ ไม่มีคอมมาในสตริง
-                excelData = XLSX.utils.sheet_to_json(targetSheet, { header: 1, defval: '', raw: true, cellDates: true });
+                // raw:true รับค่าดิบ | ปิด cellDates เพื่อให้ได้ serial number เสมอ
+                excelData = XLSX.utils.sheet_to_json(targetSheet, { header: 1, defval: '', raw: true, cellDates: false });
                 if (!excelData.length) throw new Error('ไฟล์ว่างเปล่าหรือไม่มีข้อมูล');
 
-                // ค้นหา header (หลัก + รอง)
+                // ค้นหา header 2 แถว
                 let headerRowIndex = -1, subHeaderRowIndex = -1;
                 const searchPatterns = [
                     ['ที่','รหัส','ชื่อ - นามสกุล'],
@@ -494,22 +615,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 const mainHeaders = excelData[headerRowIndex] || [];
                 const subHeaders  = excelData[subHeaderRowIndex] || [];
 
-                // ===== สร้าง combinedHeaders ให้ถูกกับไฟล์ที่มีหัว 2 แถว =====
+                // รวม header
                 const combinedHeaders = [];
                 let lastMain = '';
                 for (let i = 0; i < Math.max(mainHeaders.length, subHeaders.length); i++) {
                     let main = (mainHeaders[i] ? String(mainHeaders[i]).trim() : '');
                     const sub  = (subHeaders[i] ? String(subHeaders[i]).trim() : '');
-
                     if (main) lastMain = main;
                     if (!main && sub) main = lastMain;
-
                     const subIsNumeric = /^[0-9]+(?:\.[0-9]+)?$/.test(sub);
-                    const isGenericMain = /^(รายการ\s*)?หัก$/i.test(main); // main เป็น "หัก" ให้ดรอปทิ้ง
-
+                    const isGenericMain = /^(รายการ\s*)?หัก$/i.test(main);
                     if (main && sub) {
                         if (isGenericMain) {
-                            // หัวหมวดหมู่ทั่วไป เช่น "หัก" -> ใช้ sub ล้วนๆ จะได้ "ประกันสังคม", "กยศ.", "เบิกล่วงหน้า/อื่นๆ"
                             combinedHeaders[i] = sub;
                         } else if (!subIsNumeric && main !== sub) {
                             combinedHeaders[i] = `${main}_${sub}`;
@@ -533,19 +650,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 });
                 if (!validRows.length) throw new Error('ไม่พบข้อมูลพนักงานที่ถูกต้อง กรุณาตรวจสอบรูปแบบไฟล์');
 
-                // สร้าง headerMap & meta
+                // map aliases
                 const norm = s => (s||'').toString().replace(/\s+/g,'').replace(/[-_.]+/g,'').trim();
                 const headerMap = {};
                 combinedHeaders.forEach((h,i)=>{ if(h) headerMap[norm(h)] = i; });
-
-                // alias ที่พบบ่อย
                 const setAlias = (arr, idx) => arr.forEach(a => headerMap[norm(a)] = idx);
-                const idxName = combinedHeaders.findIndex(h => /ชื่อ/.test(h||''));
-                if (idxName>-1) setAlias(['ชื่อ','ชื่อนามสกุล','ชื่อ-นามสกุล','ชื่อ–นามสกุล'], idxName);
-                const idxCode = combinedHeaders.findIndex(h => /รหัส/.test(h||''));
-                if (idxCode>-1) setAlias(['รหัส','รหัสพนักงาน'], idxCode);
-                const idxAcc  = combinedHeaders.findIndex(h => /เลข.*บัญชี/.test(h||''));
-                if (idxAcc>-1) setAlias(['เลขที่บัญชี','เลขบัญชี','เลข บัญชี'], idxAcc);
+                const idxName = combinedHeaders.findIndex(h => /ชื่อ/.test(h||'')); if (idxName>-1) setAlias(['ชื่อ','ชื่อนามสกุล','ชื่อ-นามสกุล','ชื่อ–นามสกุล'], idxName);
+                const idxCode = combinedHeaders.findIndex(h => /รหัส/.test(h||'')); if (idxCode>-1) setAlias(['รหัส','รหัสพนักงาน'], idxCode);
+                const idxAcc  = combinedHeaders.findIndex(h => /เลข.*บัญชี/.test(h||'')); if (idxAcc>-1) setAlias(['เลขที่บัญชี','เลขบัญชี','เลข บัญชี'], idxAcc);
 
                 window.excelMeta = {
                     sheetName,
@@ -555,6 +667,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     headers: { main: mainHeaders, sub: subHeaders, combined: combinedHeaders },
                     headerMap
                 };
+
+                // Sync โปรไฟล์จากชื่อชีต + อัปเดต dropdown
+                const detected = detectProfileFromSheet(sheetName);
+                currentProfile = detected;
+                const sel = document.getElementById('mappingProfile');
+                if (sel) sel.value = detected;
 
                 showAnalysisResults(sheetName, combinedHeaders, validRows, mainHeaders, subHeaders);
             } catch (error) {
@@ -642,59 +760,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             document.getElementById('analysis-section').style.display = 'none';
             document.getElementById('mapping-section').style.display = 'block';
 
-            // Set default dates
+            // Default dates (ใช้ local formatter แทน toISOString)
             const today = new Date();
-            const payPeriodInput = document.getElementById('payPeriodDateInput');
+            const start = new Date(today.getFullYear(), today.getMonth(), 1);
+            const end   = new Date(today.getFullYear(), today.getMonth()+1, 0);
+            const payPeriodStartInput = document.getElementById('payPeriodStartInput');
+            const payPeriodEndInput   = document.getElementById('payPeriodEndInput');
             const payDateInput = document.getElementById('payDateInput');
-            
-            // Set default period date to first day of current month
-            const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-            payPeriodInput.value = firstDay.toISOString().slice(0,10);
-            
-            // Set default pay date to today
-            payDateInput.value = today.toISOString().slice(0,10);
-            
-            // Update pay period display
+
+            payPeriodStartInput.value = toYMD(start);
+            payPeriodEndInput.value   = toYMD(end);
+            payDateInput.value        = toYMD(today);
             updatePayPeriod();
 
-            // ✅ NEW: อ่านโปรไฟล์จาก dropdown และโหลดสคริปต์ mapping ให้ตรง
+            // โหลด mapping script ให้ตรงโปรไฟล์ (ที่ถูก sync มาจากชื่อชีตแล้ว)
             const sel = document.getElementById('mappingProfile');
-            currentProfile = (sel && sel.value) ? sel.value : 'lotus';
+            currentProfile = (sel && sel.value) ? sel.value : currentProfile;
             await loadMappingScript(currentProfile);
 
-            // แสดง UI mapping ตามโปรไฟล์
-            showFieldMapping();
-        }
-
-        function updatePayPeriod(){
-            const payPeriodDate = document.getElementById('payPeriodDateInput').value;
-            const display = document.getElementById('generatedPayPeriod');
-            if (payPeriodDate) {
-                const period = payPeriodDate.slice(0,7);
-                display.textContent = period;
-                display.className = 'badge bg-success fs-6';
-            } else {
-                display.textContent = '-';
-                display.className = 'badge bg-secondary fs-6';
+            // Render mapping UI (ฟังก์ชันนี้อยู่ใน mapping_*.js)
+            if (typeof showFieldMapping === 'function') {
+                showFieldMapping();
             }
         }
 
-        // ===== \u2795 ฟังก์ชันสำรองไฟล์ (อัตโนมัติเรียกก่อน import) =====
+        // ===== แสดง pay period string (ปลอดภัย, ไม่ใช้ Date แปลง) =====
+        window.PAY_PERIOD_STRING = null;
+        function updatePayPeriod(){
+            const s = document.getElementById('payPeriodStartInput')?.value;
+            const e = document.getElementById('payPeriodEndInput')?.value;
+            const display = document.getElementById('generatedPayPeriod');
+            if (s && e) {
+                const sStr = toYMDslash(s), eStr = toYMDslash(e);
+                const txt = `${sStr} - ${eStr}`;
+                display.textContent = txt;
+                display.className = 'badge bg-success fs-6';
+                window.PAY_PERIOD_STRING = txt;
+            } else {
+                display.textContent = '-';
+                display.className = 'badge bg-secondary fs-6';
+                window.PAY_PERIOD_STRING = null;
+            }
+        }
+        document.addEventListener('change', (e) => {
+            if (!e.target) return;
+            if (e.target.id === 'payPeriodStartInput' || e.target.id === 'payPeriodEndInput') updatePayPeriod();
+        });
+
+        // ===== สำรองไฟล์ก่อน import =====
         async function backupSelectedFile() {
-            // ถ้าไม่มีไฟล์ให้ข้าม (ไม่ fail flow)
             if (!window._selectedFile) return { ok: false, reason: 'no-file' };
 
-            // อ่านค่าจาก Step 3
             const companyName = (document.getElementById('companyNameInput')?.value || '').trim();
-            const unitName    = (document.getElementById('departmentInput')?.value || '').trim(); // ฟอร์มนี้ใช้คำว่า "หน่วยงาน"
-            const payPeriodDt = (document.getElementById('payPeriodDateInput')?.value || '');     // YYYY-MM-DD
+            // ✅ แก้: อ่านจาก unitName ถ้ามี, fallback departmentInput
+            const unitName    = (document.getElementById('unitName')?.value ?? document.getElementById('departmentInput')?.value ?? '').trim();
             const payDate     = (document.getElementById('payDateInput')?.value || '');
-            const profile     = (typeof currentProfile === 'string' && currentProfile) ? currentProfile : 'lotus';
+            const profile     = (typeof currentProfile === 'string' && currentProfile) ? currentProfile : 'mid';
+            const payPeriod   = (window.PAY_PERIOD_STRING || '').trim();
 
-            // แปลงเป็น YYYY-MM
-            const payPeriod = payPeriodDt ? payPeriodDt.slice(0,7) : '';
-
-            // ดึงชื่อชีตและจำนวนแถว (ถ้ามี)
             let sheetName = '';
             let rowCount  = 0;
             try {
@@ -702,7 +825,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     sheetName = window.excelMeta.sheetName || '';
                     const start = window.excelMeta.dataStartIndex ?? 0;
                     if (Array.isArray(excelData) && excelData.length > start) {
-                        // นับเฉพาะแถวที่มีข้อมูลจริงบางคอลัมน์
                         rowCount = excelData.slice(start).filter(row => {
                             return Array.isArray(row) && row.some((cell, idx) => idx>1 && cell!=='' && cell!=null);
                         }).length;
@@ -710,32 +832,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 }
             } catch(_) {}
 
-            // สร้าง form-data ส่งไป backup.php
             const fd = new FormData();
             fd.append('excel_file', window._selectedFile);
             fd.append('profile', profile);
             fd.append('company_name', companyName);
-            fd.append('unit_name', unitName);
-            fd.append('department', '');           // ตอนนี้ยังไม่มีช่อง "แผนก" แยกใน Step 3
-            fd.append('pay_period', payPeriod);    // YYYY-MM
-            fd.append('pay_date', payDate);        // YYYY-MM-DD หรือค่าว่าง
+            fd.append('unit_name', unitName); // ✅ ส่ง unit_name ให้ตรง
+            fd.append('department', '');
+            fd.append('pay_period', payPeriod); // ใช้สตริงช่วงวันที่
+            fd.append('pay_date', payDate);
             fd.append('sheet_name', sheetName);
             fd.append('row_count', String(rowCount));
             fd.append('notes', 'Auto-backup from import_excel.php');
-            fd.append('store_to_db', '1');         // เก็บ BLOB ด้วย
+            fd.append('store_to_db', '1');
 
             try {
                 const res = await fetch('backup.php?ajax=upload', { method: 'POST', body: fd });
+                if (!res.ok) {
+                    const txt = await res.text();
+                    return { ok:false, message:`HTTP ${res.status}: ${txt}` };
+                }
                 const j = await res.json();
                 if (j.success) {
                     window._backupId = j.id || null;
                     window._backupDone = true;
-                    return { ok: true, id: window._backupId };
-                }
-                // กรณีไฟล์ซ้ำ ถือว่าสำเร็จเชิงตรรกะ
-                if (j.duplicate) {
-                    window._backupDone = true;
-                    return { ok: true, duplicate: true };
+                    return { ok: true, id: window._backupId, duplicate: !!j.duplicate };
                 }
                 return { ok: false, message: j.message || 'upload failed' };
             } catch (err) {
@@ -743,47 +863,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             }
         }
 
-        // Event listeners for date inputs
-        document.addEventListener('change', (e) => {
-            if (e.target && e.target.id === 'payPeriodDateInput') {
-                updatePayPeriod();
-            }
-        });
-
-        function backToAnalysis() {
-            document.getElementById('step3').classList.remove('active');
-            document.getElementById('step2').classList.add('active');
-            document.getElementById('step2').classList.remove('completed');
-            document.getElementById('mapping-section').style.display = 'none';
-            document.getElementById('analysis-section').style.display = 'block';
-        }
-
-        // \u2795 เปลี่ยนเป็น async เพื่อสำรองไฟล์ก่อนเริ่ม import
         async function startImport() {
-            // Validate required fields
             const companyName = document.getElementById('companyNameInput').value.trim();
-            const department = document.getElementById('departmentInput').value.trim();
-            const payPeriodDate = document.getElementById('payPeriodDateInput').value;
+            // ✅ แก้: ใช้ unitName (fallback departmentInput)
+            const unitName = (document.getElementById('unitName')?.value ?? document.getElementById('departmentInput')?.value ?? '').trim();
+            const s = document.getElementById('payPeriodStartInput').value;
+            const e = document.getElementById('payPeriodEndInput').value;
             const payDate = document.getElementById('payDateInput').value;
 
-            if (!companyName) {
-                Swal.fire({ title: 'กรุณากรอกชื่อบริษัท', icon: 'warning', confirmButtonColor: '#c70000' });
-                return;
-            }
-            if (!department) {
-                Swal.fire({ title: 'กรุณากรอกหน่วยงาน', icon: 'warning', confirmButtonColor: '#c70000' });
-                return;
-            }
-            if (!payPeriodDate) {
-                Swal.fire({ title: 'กรุณาเลือกประจำงวด', icon: 'warning', confirmButtonColor: '#c70000' });
-                return;
-            }
-            if (!payDate) {
-                Swal.fire({ title: 'กรุณาเลือกวันจ่าย', icon: 'warning', confirmButtonColor: '#c70000' });
-                return;
-            }
+            if (!companyName) { Swal.fire({ title: 'กรุณากรอกชื่อบริษัท', icon: 'warning', confirmButtonColor: '#c70000' }); return; }
+            if (!unitName)    { Swal.fire({ title: 'กรุณากรอกหน่วยงาน', icon: 'warning', confirmButtonColor: '#c70000' }); return; }
+            if (!s || !e){ Swal.fire({ title: 'กรุณาเลือกช่วงประจำงวด', icon: 'warning', confirmButtonColor: '#c70000' }); return; }
+            if (!payDate)     { Swal.fire({ title: 'กรุณาเลือกวันจ่าย', icon: 'warning', confirmButtonColor: '#c70000' }); return; }
 
-            // ✅ เรียกสำรองไฟล์ก่อนเริ่ม import
             try {
                 const bk = await backupSelectedFile();
                 if (bk.ok) {
@@ -796,13 +888,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     }
                 } else {
                     console.warn('[Backup] failed:', bk.message || bk.error || bk.reason);
-                    // ไม่ throw เพื่อให้ flow import เดินต่อ (ถ้าต้องการบังคับ ให้ throw ได้)
                 }
             } catch (e) {
                 console.warn('[Backup] exception:', e);
             }
 
-            // ดำเนิน flow เดิมต่อ
             document.getElementById('step3').classList.remove('active');
             document.getElementById('step3').classList.add('completed');
             document.getElementById('step4').classList.add('active');
@@ -830,22 +920,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             }
 
             let imported = 0, errors = 0, skipped = 0;
-            log.innerHTML = `<div class=\"text-success\">เริ่มต้นการ Import ข้อมูล...</div>
-                            <div class=\"text-info\">พบข้อมูล ${dataRows.length} รายการ</div>
-                            <div class=\"text-info\">โปรไฟล์: ${currentProfile.toUpperCase()}</div>`;
+            log.innerHTML = `<div class="text-success">เริ่มต้นการ Import ข้อมูล...</div>
+                            <div class="text-info">พบข้อมูล ${dataRows.length} รายการ</div>
+                            <div class="text-info">โปรไฟล์: ${currentProfile.toUpperCase()}</div>`;
 
-            // ใช้ตัวแปรให้ mapRowToDatabase เข้าถึงแถวจริงในชีต (เพื่อดึง display text เช่น เลขบัญชี)
             window.currentRowIndex = 0;
 
             for (let i=0;i<dataRows.length;i++) {
                 const row = dataRows[i];
                 window.currentRowIndex = i;
 
-                // ✅ ใช้ฟังก์ชันจาก mapping_lotus.js หรือ mapping_hitachi.js
-                const payrollData = mapRowToDatabase(mainHeaders, row);
-                if (!payrollData.employee_code || !payrollData.employee_name) {
+                // ฟังก์ชัน mapRowToDatabase มาจาก mapping_*.js
+                 const payrollData = (typeof mapRowToDatabase === 'function')
+                     ? mapRowToDatabase(mainHeaders, row, window.excelMeta) // << ส่ง meta เข้าไปด้วย
+                     : null;
+
+                // === ย้ำค่าจากฟอร์ม (กันหลุด) ===
+                if (payrollData) {
+                    // ใส่ pay_period/pay_date เหมือนเดิม
+                    if (!('pay_period' in payrollData) || !payrollData.pay_period) {
+                        payrollData.pay_period = window.PAY_PERIOD_STRING || '';
+                    }
+                    if (!('pay_date' in payrollData) || !payrollData.pay_date) {
+                        payrollData.pay_date = document.getElementById('payDateInput')?.value || '';
+                    }
+
+                    // ✅ บังคับอัดค่า company_name / unit_name จากฟอร์มทุกครั้ง
+                    const formCompany = document.getElementById('companyNameInput')?.value?.trim() || '';
+                    const formUnit    = (document.getElementById('unitName')?.value ?? document.getElementById('departmentInput')?.value ?? '').trim();
+                    payrollData.company_name = formCompany;
+                    payrollData.unit_name    = formUnit;
+
+                    // --- normalize date-only fields to YYYY-MM-DD (local) ---
+                    const dateKeys = ['start_date','pay_date','pay_period_title','pay_date_title'];
+                    dateKeys.forEach(k => {
+                      if (!(k in payrollData) || !payrollData[k]) return;
+                      const v = payrollData[k];
+
+                      // ถ้าเป็น serial -> แปลงด้วยฐาน 1899-12-30 (กันเลื่อนวัน)
+                      if (typeof v === 'number' || (typeof v === 'string' && /^\d{3,6}$/.test(v.trim()))) {
+                        const ymd = excelSerialToYMDLocal(Number(v));
+                        if (ymd) { payrollData[k] = ymd; return; }
+                      }
+
+                      const ymd2 = toYMD(v);
+                      if (ymd2) payrollData[k] = ymd2;
+                    });
+                }
+
+                if (!payrollData || !payrollData.employee_code || !payrollData.employee_name) {
                     skipped++; 
-                    log.innerHTML += `<div class=\"text-warning\">ข้าม: ข้อมูลไม่ครบ (แถวที่ ${i+1})</div>`;
+                    log.innerHTML += `<div class="text-warning">ข้าม: ข้อมูลไม่ครบ (แถวที่ ${i+1})</div>`;
                     continue;
                 }
 
@@ -872,28 +997,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     const result = await res.json();
                     if (result.success) {
                         imported++;
-                        log.innerHTML += `<div class=\"text-success\">สำเร็จ: ${payrollData.employee_code} - ${payrollData.employee_name} (${result.action})</div>`;
+                        log.innerHTML += `<div class="text-success">สำเร็จ: ${payrollData.employee_code} - ${payrollData.employee_name} (${result.action})</div>`;
                     } else {
                         errors++;
-                        log.innerHTML += `<div class=\"text-danger\">ข้อผิดพลาด: ${payrollData.employee_code}: ${result.message || 'Unknown error'}</div>`;
+                        log.innerHTML += `<div class="text-danger">ข้อผิดพลาด: ${payrollData.employee_code}: ${result.message || 'Unknown error'}</div>`;
                     }
                 } catch (err) {
                     errors++;
-                    log.innerHTML += `<div class=\"text-danger\">ข้อผิดพลาด แถว ${i+1} ${payrollData.employee_code || ''}: ${err.message}</div>`;
+                    log.innerHTML += `<div class="text-danger">ข้อผิดพลาด แถว ${i+1} ${payrollData?.employee_code || ''}: ${err.message}</div>`;
                 }
 
                 const progress = Math.round(((i+1)/dataRows.length)*100);
                 progressBar.style.width = progress + '%';
                 progressText.textContent = progress + '%';
                 log.scrollTop = log.scrollHeight;
-                await new Promise(r => setTimeout(r, 60)); // ให้เห็น progress
+                
             }
 
             showImportResults(imported, errors, skipped);
         }
 
         function showImportResults(imported, errors, skipped) {
-            // ปิด progress และโชว์ผลเหมือนเดิม
             document.getElementById('step4').classList.remove('active');
             document.getElementById('step4').classList.add('completed');
             document.querySelector('.progress-container').style.display = 'none';
@@ -902,7 +1026,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             document.getElementById('errorCount').textContent = errors;
             document.getElementById('skippedCount').textContent = skipped;
 
-            // แจ้งเตือนเดิม
             if (errors === 0) {
                 Swal.fire({
                     title: 'Import สำเร็จ!',
@@ -918,9 +1041,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     confirmButtonColor: '#ffc107'
                 });
             }
-
-            // // ✅ รีเฟรชหน้าอัตโนมัติหลังสรุปผล 2 วินาที
-            // setTimeout(() => { window.location.href = 'import_excel.php'; }, 2000);
         }
 
         function resetImport() {
@@ -930,30 +1050,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             document.getElementById('analysis-section').style.display = 'none';
             document.getElementById('mapping-section').style.display = 'none';
             document.getElementById('import-section').style.display = 'none';
-            
-            // Clear form data
+
             document.getElementById('companyNameInput').value = 'บริษัท เอส.ที.เอ็ม. โปร เซอร์วิส จำกัด';
-            document.getElementById('departmentInput').value = 'คลังสินค้าโลตัส ขอนแก่น';
-            document.getElementById('payPeriodDateInput').value = '';
+            document.getElementById('departmentInput').value = 'คลังสินค้าโลตัส  ';
+            document.getElementById('payPeriodStartInput').value = '';
+            document.getElementById('payPeriodEndInput').value = '';
             document.getElementById('payDateInput').value = '';
             document.getElementById('contactPersonInput').value = '';
             document.getElementById('generatedPayPeriod').textContent = '-';
             document.getElementById('generatedPayPeriod').className = 'badge bg-secondary fs-6';
-            
-            // Reset profile to default
-            document.getElementById('mappingProfile').value = 'lotus';
-            currentProfile = 'lotus';
-            
+            window.PAY_PERIOD_STRING = null;
+
+            const mp = document.getElementById('mappingProfile');
+            if (mp) { mp.value = 'mid'; mp.removeAttribute('disabled'); }
+            currentProfile = 'mid';
+
             workbook = null; 
             excelData = null; 
             fieldMapping = {}; 
             fileInput.value = ''; 
             window.excelMeta = null;
 
-            // รีเซ็ตสถานะสำรอง
             window._selectedFile = null;
             window._backupId = null;
             window._backupDone = false;
+        }
+
+        // NEW: backToAnalysis เพื่อแก้ error not defined
+        function backToAnalysis() {
+            document.getElementById('step3').classList.remove('active');
+            document.getElementById('step2').classList.add('active');
+            document.getElementById('mapping-section').style.display = 'none';
+            document.getElementById('analysis-section').style.display = 'block';
         }
 
         function downloadTemplate() {
@@ -971,14 +1099,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             XLSX.writeFile(wb, 'template_payroll_ก่อนSlip.xlsx');
         }
 
-        // Step switchers (bind to buttons in HTML)
+        // Bind globals
         window.proceedToMapping = proceedToMapping;
         window.backToAnalysis = backToAnalysis;
         window.startImport = startImport;
         window.resetImport = resetImport;
         window.downloadTemplate = downloadTemplate;
 
-        // Document ready event handlers
+        // DOM ready
         document.addEventListener('DOMContentLoaded', function() {
             const globalSearch = document.getElementById('globalSearch');
             if (globalSearch) {
@@ -990,16 +1118,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 });
             }
 
-            // ✅ NEW: เปลี่ยนโปรไฟล์แล้วรีโหลด UI mapping
             const mappingProfileEl = document.getElementById('mappingProfile');
             if (mappingProfileEl) {
                 mappingProfileEl.addEventListener('change', async (e) => {
-                    currentProfile = e.target.value || 'lotus';
+                    currentProfile = e.target.value || 'mid';
                     try {
                         await loadMappingScript(currentProfile);
-                        // เคลียร์ mapping เดิม แล้ว render ใหม่
                         fieldMapping = {};
-                        showFieldMapping();
+                        if (typeof showFieldMapping === 'function') showFieldMapping();
                     } catch (err) {
                         Swal.fire({ 
                             title: 'เกิดข้อผิดพลาด', 
@@ -1012,7 +1138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             }
         });
     </script>
-
+    
 <?php if (isset($_GET['tour']) && $_GET['tour']==='import'): ?>
   <!-- Intro.js -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js/minified/introjs.min.css">
@@ -1035,10 +1161,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         .introjs-nextbutton,.introjs-donebutton{background:#c70000!important;border-color:#a50000!important;color:#fff!important;border-radius:10px}
         .introjs-prevbutton,.introjs-skipbutton{background:#fff!important;color:#c70000!important;border:1px solid #c70000!important;border-radius:10px}
         .introjs-helperLayer{border:2px solid #c70000!important;border-radius:12px!important}
-        /* ล็อกย้อนกลับแล้วซ่อนปุ่ม */
         body.tour-lockback .introjs-prevbutton,
         body.tour-lockback .introjs-skipbutton{display:none!important}
-        /* spinner เล็กใน tooltip */
         .introjs-loading-step .introjs-tooltiptext:before{
           content:'';display:inline-block;width:1em;height:1em;border:2px solid #c70000;border-right-color:transparent;border-radius:50%;
           margin-right:.5rem;vertical-align:-2px;animation:introspin .8s linear infinite;
@@ -1048,7 +1172,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       const s=document.createElement('style'); s.id='intro-kanit-red-style'; s.textContent=css; document.head.appendChild(s);
     })();
 
-    /* ================= Helpers ================= */
     function tourInstance(){
       try{ if (typeof introJs==='object' && typeof introJs.tour==='function') return introJs.tour(); }catch(e){}
       return introJs(); // legacy
@@ -1058,7 +1181,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       return (typeof t._currentStep==='number') ? t._currentStep : 0;
     }
 
-    /* ========== DEMO DATA: ใส่ข้อมูลตัวอย่างให้ step ตรวจสอบข้อมูล ========== */
     let injected=false;
     function injectDemoFile(){
       if (injected) return; injected=true;
@@ -1072,7 +1194,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       ];
       const combined = mainHeaders.map((m,i)=>{ const s=(subHeaders[i]||'').trim(); return (s&&s!==m)?`${m}_${s}`:m; });
 
-      // เซ็ต global ให้สคริปต์หลักใช้
       window.workbook = null;
       window.excelData = rows.slice();
       window.excelMeta = {
@@ -1083,7 +1204,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       if (typeof window.showAnalysisResults==='function') {
         window.showAnalysisResults('ก่อนSlip', combined, rows, mainHeaders, subHeaders);
       } else {
-        // fallback
         document.getElementById('step1')?.classList.remove('active');
         document.getElementById('step1')?.classList.add('completed');
         document.getElementById('step2')?.classList.add('active');
@@ -1092,7 +1212,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       }
     }
 
-    /* ========== DEMO: โชว์ progress import แบบจำลอง ========== */
     function showImportDemo(){
       const s3=document.getElementById('step3'), s4=document.getElementById('step4');
       s3&&s3.classList.remove('active'); s3&&s3.classList.add('completed'); s4&&s4.classList.add('active');
@@ -1124,34 +1243,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       }, 480);
     }
 
-    /* ========== ไปหน้า payroll_list แล้วเริ่มทัวร์ต่อ ========== */
     function goToPayrollListTour(){
-    try {
+      try {
         const btn = document.querySelector('#importResults a[href*="stm_salary_slip/admin/js/tours/payroll_list.php"]');
         let url;
-
-        if (btn && btn.href) {
-        // เบราว์เซอร์ resolve เป็น absolute ให้แล้ว
-        url = new URL(btn.href);
-        } else {
-        // สร้าง URL แบบอิงตำแหน่งไฟล์ปัจจุบัน (/admin/)
-        url = new URL('payroll_list.php', window.location.href);
-        }
-
+        if (btn && btn.href) { url = new URL(btn.href); }
+        else { url = new URL('payroll_list.php', window.location.href); }
         url.searchParams.set('tour', 'list');
         window.location.href = url.toString();
         return;
-    } catch (e) {
-        // fallback สุดท้าย: แทนชื่อไฟล์ปัจจุบันเป็น payroll_list.php แล้วแนบพารามิเตอร์
+      } catch (e) {
         var path = window.location.pathname.replace(/\/[^\/]*$/, '/payroll_list.php');
         window.location.href = path + '?tour=list';
-    }
+      }
     }
 
+    const IDX_LOADER=2, IDX_MAPPING_INT=8, IDX_PROGRESS_IN=12;
 
-    /* ========== เริ่มทัวร์ ========== */
     document.addEventListener('DOMContentLoaded', function(){
-      // อัปเดต href ของปุ่ม "ดูข้อมูลที่นำเข้า" ให้แนบ ?tour=list เผื่อผู้ใช้กดเอง
       (function patchResultLink(){
         const btn = document.querySelector('#importResults a[href*="payroll_list.php"]');
         if (!btn) return;
@@ -1164,22 +1273,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
       const elUpload = document.querySelector('#upload-section #uploadZone') || document.getElementById('upload-section');
 
-      // index step คงที่ตามลำดับด้านล่าง
-      const IDX_LOADER      = 2;   // "กำลังเปิดหน้าตรวจสอบข้อมูล…"
-      const IDX_MAPPING_INT = 8;   // intro company/mapping
-      const IDX_PROGRESS_IN = 12;  // intro progress
-
       const steps = [
         { intro:'ยินดีต้อนรับสู่ <b>คู่มือ Import ข้อมูลเงินเดือน</b>! โหมดสาธิตไม่ต้องอัปโหลดไฟล์จริง' },
         { element: elUpload, position:'bottom', intro:'ขั้นตอนที่ 1: <b>เลือกไฟล์ Excel</b> — ในโหมดสาธิตให้กด <b>ถัดไป</b> ได้เลย' },
-        { intro:'กำลังเปิดหน้าตรวจสอบข้อมูล…' }, // ⬅ loader
+        { intro:'กำลังเปิดหน้าตรวจสอบข้อมูล…' },
         { element: document.getElementById('fileStats'), position:'top',  intro:'สรุป <b>ชื่อชีต / จำนวนคอลัมน์ / จำนวนพนักงาน</b>' },
         { element: document.getElementById('validationMessages'), position:'top', intro:'ดู <b>ข้อผิดพลาด/คำเตือน</b> (ถ้ามี)' },
         { element: document.getElementById('previewTable'), position:'top', intro:'ตัวอย่างข้อมูลส่วนหนึ่งเพื่อความมั่นใจ' },
         { element: document.querySelector('#analysis-section .btn-import'), position:'left', intro:'กด <b>ดำเนินการต่อ</b> เพื่อไปตั้งค่าบริษัทและโปรไฟล์' },
         { intro:'กำลังเปิดหน้าตั้งค่า/Mapping ให้…' },
-        { element: document.querySelector('#mapping-section .company-info-card') || document.getElementById('mapping-section'), position:'top', intro:'กรอก <b>บริษัท/หน่วยงาน/งวด/วันจ่าย</b>' },
-        { element: document.getElementById('mappingProfile'), position:'top', intro:'เลือก <b>โปรไฟล์การ Mapping</b> (Lotus/Hitachi)' },
+        { element: document.querySelector('#mapping-section .company-info-card') || document.getElementById('mapping-section'), position:'top', intro:'กรอก <b>บริษัท/หน่วยงาน/ช่วงงวด/วันจ่าย</b>' },
+        { element: document.getElementById('mappingProfile'), position:'top', intro:'เลือก <b>โปรไฟล์การ Mapping</b> (Lotus/Hitachi/Mid)' },
         { element: document.querySelector('#mapping-section .btn-import'), position:'left', intro:'กด <b>เริ่ม Import ข้อมูล</b> เพื่อไปดูความคืบหน้า (โหมดสาธิต)' },
         { intro:'กำลังแสดงหน้าความคืบหน้า…' },
         { element: document.querySelector('#import-section .progress') || document.getElementById('progressBar'), position:'top', intro:'ดู <b>Progress</b> และ <b>Log</b> ของการนำเข้า' },
@@ -1194,7 +1298,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         exitOnEsc:false, exitOnOverlayClick:false
       });
 
-      // ล็อกย้อนกลับหลังผ่าน loader
       let lockBack=false;
       document.addEventListener('keydown', function(e){
         if (!lockBack) return;
@@ -1204,7 +1307,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       tour.onbeforechange(function(){
         const i = getStepIndex(tour);
 
-        // Loader -> ฉีด demo + auto next + lock back
         if (i===IDX_LOADER && !injected){
           lockBack = true;
           document.body.classList.add('tour-lockback');
@@ -1212,20 +1314,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
           setTimeout(()=>{ tour.refresh && tour.refresh(); tour.nextStep(); }, 600);
         }
 
-        // เข้าหน้า mapping ถ้ายังไม่เปิด
         if (i>=IDX_MAPPING_INT && document.getElementById('mapping-section')?.style.display==='none'){
           if (typeof window.proceedToMapping==='function'){ window.proceedToMapping(); }
           setTimeout(()=> tour.refresh && tour.refresh(), 80);
         }
 
-        // แสดง progress demo เมื่อถึง intro progress
         if (i===IDX_PROGRESS_IN){
           showImportDemo();
           setTimeout(()=> tour.refresh && tour.refresh(), 50);
         }
       });
 
-      // จบทัวร์ -> ไปหน้า payroll_list ต่อทันที (คลิกปุ่ม "ดูข้อมูลที่นำเข้า")
       tour.oncomplete(goToPayrollListTour);
 
       tour.start();
@@ -1233,9 +1332,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
   })();
   </script>
 <?php endif; ?>
-
-
-
 
 </body>
 </html>

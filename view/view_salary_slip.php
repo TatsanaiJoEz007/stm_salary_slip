@@ -1,277 +1,341 @@
 <?php
-// ===== BOOT & DB =====
+// view_salary_slip.php
+define('SECURE_ACCESS', true);
+define('DEBUG', false);
+ini_set('display_errors', DEBUG ? 1 : 0);
+ini_set('log_errors', 1);
+error_reporting(E_ALL);
+
 session_start();
 require_once __DIR__ . '/../config/connect.php';
-mysqli_set_charset($conn, 'utf8mb4');
 
-// ===== INPUT =====
+// (ถ้าต้องล็อกอินก่อนดูสลิป ให้เปิดบรรทัดนี้)
+// if (!isset($_SESSION['login']) || $_SESSION['login'] !== true) { header('Location: ../view/login.php'); exit; }
+
+/* ============ Helpers ============ */
+function safe($v, $d='-'){ return ($v===null || $v==='') ? $d : $v; }
+function fmt($n){
+    if ($n===null || $n==='') return '0.00';
+    $s = str_replace(',', '', (string)$n);
+    $v = (float)$s;
+    return number_format($v, 2);
+}
+function is_zero_like($v){
+    if ($v===null || $v==='') return true;
+    $s = str_replace(',', '', trim((string)$v));
+    if ($s==='' || $s==='0' || $s==='0.0' || $s==='0.00' || $s==='-0' || $s==='-0.00') return true;
+    return abs((float)$s) == 0.0;
+}
+function thai_date_long_from_any($dateStr) {
+    if (empty($dateStr) || $dateStr === '0000-00-00') return '-';
+    $normalized = str_replace('/', '-', trim($dateStr));
+    $ts = strtotime($normalized);
+    if ($ts === false) return $dateStr;
+    $months = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+    $d = date('d', $ts);
+    $m = $months[(int)date('n', $ts) - 1];
+    $y = (int)date('Y', $ts) + 543;
+    return $d . ' ' . $m . ' ' . $y;
+}
+function format_pay_period_th($pay_period_raw) {
+    if (!$pay_period_raw) return '-';
+    $parts = preg_split('/\s*-\s*/', trim($pay_period_raw));
+    if (count($parts) !== 2) return $pay_period_raw;
+    $start = thai_date_long_from_any($parts[0]);
+    $end   = thai_date_long_from_any($parts[1]);
+    return $start . ' - ' . $end;
+}
+function fmt_bank($raw){
+    $digits = preg_replace('/\D/', '', (string)$raw);
+    if (strlen($digits) === 10) {
+        return substr($digits,0,3).'-'.substr($digits,3,1).'-'.substr($digits,4,5).'-'.substr($digits,9,1);
+    }
+    return $raw === null || $raw === '' ? '-' : $raw;
+}
+
+/* ============ Inputs ============ */
 $id  = isset($_GET['id'])  ? (int)$_GET['id'] : 0;
 $src = isset($_GET['src']) ? strtolower(trim($_GET['src'])) : 'lotus';
-$table = ($src === 'hitachi') ? 'tb_payroll_hitachi' : 'tb_payroll_data';
+if ($id <= 0) { http_response_code(400); echo 'Invalid id'; exit; }
 
-// ===== HELPERS =====
-function safe($v,$d='-'){ return ($v===null||$v==='')?$d:htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8'); }
-function fmt($n){ return number_format((float)($n??0),2); }
-function nz($v){ return $v!==null && $v!=='' && is_numeric($v) && abs((float)$v)>1e-9; }
-function firstNonNull($arr,$keys){ foreach($keys as $k){ if(isset($arr[$k])&&$arr[$k]!==''&&$arr[$k]!==null) return $arr[$k]; } return null; }
-function thai_date($date){
-    if(empty($date)||$date=='0000-00-00') return '-';
-    $m=['01'=>'มกราคม','02'=>'กุมภาพันธ์','03'=>'มีนาคม','04'=>'เมษายน','05'=>'พฤษภาคม','06'=>'มิถุนายน','07'=>'กรกฎาคม','08'=>'สิงหาคม','09'=>'กันยายน','10'=>'ตุลาคม','11'=>'พฤศจิกายน','12'=>'ธันวาคม'];
-    [$y,$mm,$dd]=explode('-',$date); return (int)$dd.' '.($m[$mm]??$mm).' '.((int)$y+543);
+$table = 'tb_payroll_data';
+if ($src === 'hitachi') $table = 'tb_payroll_hitachi';
+if ($src === 'minebea') $table = 'tb_payroll_minebea';
+
+/* ============ Load row ============ */
+$sql  = "SELECT t.*, CONCAT_WS(' ', u.user_firstname, u.user_lastname) AS created_by_name
+         FROM {$table} t
+         LEFT JOIN tb_user u ON u.user_id = t.created_by
+         WHERE t.id = ?";
+$stmt = $conn->prepare($sql);
+if (!$stmt) { http_response_code(500); echo 'Prepare failed'; exit; }
+$stmt->bind_param('i', $id);
+$stmt->execute();
+$res = $stmt->get_result();
+$D = $res ? $res->fetch_assoc() : null;
+$stmt->close();
+if (!$D) { http_response_code(404); echo 'ไม่พบข้อมูล'; exit; }
+
+/* ============ Derived values ============ */
+$pay_period_th = format_pay_period_th($D['pay_period'] ?? ($D['pay_period_title'] ?? ''));
+$pay_date_th   = thai_date_long_from_any($D['pay_date'] ?? '');
+$acc_display   = fmt_bank($D['account_number'] ?? ($D['bank_account_no'] ?? ''));
+
+/* ยอดรวม (ชื่อคอลัมน์ต่างกันใน minebea) */
+if ($src === 'minebea') {
+    $sum_income = (float)($D['total_earnings']    ?? 0);
+    $sum_deduct = (float)($D['total_deductions']  ?? 0);
+    $net_pay    = (float)($D['net_pay']           ?? ($sum_income - $sum_deduct));
+} else {
+    $sum_income = (float)($D['total_income']      ?? 0);
+    $sum_deduct = (float)($D['total_deduction']   ?? 0);
+    $net_pay    = (float)($D['net_pay']           ?? ($sum_income - $sum_deduct));
 }
-function thai_text_money_simple($amount){
-    $n=(float)($amount??0); $b=floor($n); $s=round(($n-$b)*100);
-    return $s>0 ? number_format($b).' บาท '.$s.' สตางค์' : number_format($b).' บาทถ้วน';
-}
-
-// ===== MAPS (ให้ตรง payroll_list.php) =====
-$labelMap=[
- 'work_days_amount'=>'ค่าแรง','workdays_amount'=>'ค่าแรง',
- 'ot_1_amount'=>'โอที 1.0 เท่า','ot1_amount'=>'โอที 1.0 เท่า',
- 'ot_1_5_amount'=>'โอที 1.5 เท่า','ot15_amount'=>'โอที 1.5 เท่า',
- 'ot_2_amount'=>'โอที 2.0 เท่า','ot_3_amount'=>'โอที 3.0 เท่า',
- 'tradition_amount'=>'วันหยุดประเพณี','holiday_amount'=>'วันหยุด',
- 'meal_allowance'=>'ค่าอาหาร','transport_allowance'=>'ค่าเดินทาง/ขนส่ง','driving_allowance'=>'ค่าเดินทาง/ขนส่ง',
- 'daily_diligence'=>'เบี้ยขยัน (รายวัน)','monthly_diligence'=>'เบี้ยขยัน (รายเดือน)','diligence_allowance'=>'เบี้ยขยัน',
- 'special_diligence'=>'เบี้ยขยันพิเศษ','special_allowance'=>'เงินพิเศษ',
- 'cost_of_living'=>'ค่าครองชีพ','living_allowance'=>'ค่าครองชีพ',
- 'car_allowance'=>'ค่ารถ','shift_allowance'=>'ค่ากะ','frozen_allowance'=>'FROZEN',
- 'bonus'=>'โบนัส','incentive'=>'อินเซนทีฟ','other_income'=>'รายได้อื่นๆ',
- 'shift_a_26'=>'ค่ากะเช้า A','shift_b_45'=>'ค่ากะบ่าย B','shift_c_90'=>'ค่ากะบ่าย C','shift_d_49'=>'ค่ากะบ่าย D','shift_n_113'=>'ค่ากะบ่าย N',
- 'shift_dn_tn_ac_amount'=>'ค่ากะ D/N/TN/AC','shift_tab_bc_am_amount'=>'ค่ากะ T/AB/BC/AM',
- 'deduct_ss'=>'ประกันสังคม','social_security'=>'ประกันสังคม','deduct_student_loan'=>'กยศ.','student_loan'=>'กยศ.',
- 'deduct_advance'=>'เบิกล่วงหน้า','advance_payment'=>'เบิกล่วงหน้า','deduct_uniform'=>'หักชุดยูนิฟอร์ม','deduct_legal'=>'หักทางกฎหมาย',
- 'deduct_withholding_tax'=>'ภาษีหัก ณ ที่จ่าย','withholding_tax'=>'ภาษีหัก ณ ที่จ่าย','tax'=>'ภาษี','other_deduction'=>'หักอื่นๆ'
-];
-$qtyMap=[
- 'work_days_amount'=>['work_days','workday'],
- 'workdays_amount'=>['work_days','workday'],
- 'ot_1_amount'=>['ot_1_hours','ot1_hours'],
- 'ot1_amount'=>['ot_1_hours','ot1_hours'],
- 'ot_1_5_amount'=>['ot_1_5_hours','ot15_hours'],
- 'ot15_amount'=>['ot_1_5_hours','ot15_hours'],
- 'ot_2_amount'=>['ot_2_hours'],'ot_3_amount'=>['ot_3_hours'],
- 'tradition_amount'=>['tradition_days','holiday_days'],'holiday_amount'=>['holiday_days'],
-];
-$incomeKeys=[
- 'work_days_amount','workdays_amount',
- 'ot_1_amount','ot1_amount','ot_1_5_amount','ot15_amount','ot_2_amount','ot_3_amount',
- 'tradition_amount','holiday_amount',
- 'meal_allowance','transport_allowance','driving_allowance',
- 'daily_diligence','monthly_diligence','diligence_allowance','special_diligence','special_allowance',
- 'cost_of_living','living_allowance','car_allowance','shift_allowance','frozen_allowance',
- 'bonus','incentive','other_income',
- 'shift_a_26','shift_b_45','shift_c_90','shift_d_49','shift_n_113',
- 'shift_dn_tn_ac_amount','shift_tab_bc_am_amount'
-];
-$deductionKeys=['deduct_ss','social_security','deduct_student_loan','student_loan','deduct_advance','advance_payment','deduct_uniform','deduct_legal','deduct_withholding_tax','withholding_tax','tax','other_deduction'];
-
-// ===== LOAD ROW =====
-$employee=null; $error='';
-if($id>0){
-    if($stmt=$conn->prepare("SELECT * FROM {$table} WHERE id=? LIMIT 1")){
-        $stmt->bind_param('i',$id); $stmt->execute();
-        $res=$stmt->get_result(); $employee=$res?$res->fetch_assoc():null; $stmt->close();
-    }else{ $error='ไม่สามารถเตรียมคำสั่งฐานข้อมูลได้'; }
-}else{ $error='ไม่พบ ID ของสลิปเงินเดือน'; }
-$conn->close();
-
-// ===== BUILD ROWS =====
-$incomeRows=''; $deductionRows=''; $totalIncome=(float)($employee['total_income']??0); $totalDed=(float)($employee['total_deduction']??0);
-if($employee){
-    $dynIncome=[]; foreach($employee as $k=>$v){ if(preg_match('/_allowance$/',$k) && !in_array($k,$incomeKeys,true)) $dynIncome[]=$k; }
-    foreach(array_merge($incomeKeys,$dynIncome) as $k){
-        $amount=(float)($employee[$k]??0); if(!nz($amount)) continue;
-        $qty=null; if(isset($qtyMap[$k])){ $q=firstNonNull($employee,$qtyMap[$k]); if($q!==null && $q!=='') $qty = is_numeric($q)?(float)$q:$q; }
-        $label=$labelMap[$k]??str_replace('_',' ',$k);
-        $qtyStr=($qty===null||$qty==='')?'-':(is_numeric($qty)?(fmod($qty,1)==0?number_format($qty,0):number_format($qty,2)):safe($qty));
-        $incomeRows.='<tr><td>'.safe($label).'</td><td class="amount">'.$qtyStr.'</td><td class="amount">'.fmt($amount).'</td></tr>';
-    }
-    if(!nz($totalIncome)){ $totalIncome=0.0; foreach(array_merge($incomeKeys,$dynIncome) as $k){ $v=(float)($employee[$k]??0); if(nz($v)) $totalIncome+=$v; } }
-
-    $dynDed=[]; foreach($employee as $k=>$v){ if(preg_match('/^deduct_/',$k) && !in_array($k,$deductionKeys,true)) $dynDed[]=$k; }
-    foreach(array_merge($deductionKeys,$dynDed) as $k){
-        $amount=(float)($employee[$k]??0); if(!nz($amount)) continue;
-        $label=$labelMap[$k]??str_replace('_',' ',$k);
-        $deductionRows.='<tr><td>'.safe($label).'</td><td class="amount">'.fmt($amount).'</td></tr>';
-    }
-    if(!nz($totalDed)){ $totalDed=0.0; foreach(array_merge($deductionKeys,$dynDed) as $k){ $v=(float)($employee[$k]??0); if(nz($v)) $totalDed+=$v; } }
-}
-$netPay = $employee ? ( nz($employee['net_pay']??null) ? (float)$employee['net_pay'] : ($totalIncome-$totalDed) ) : 0.00;
-
-// filename
-$empLabel = $employee ? (preg_replace('/\s+/','',safe($employee['employee_code'].'-'.$employee['employee_name']))) : 'payslip';
-$periodLabel = $employee ? safe($employee['pay_period'],'') : date('Y-m');
 ?>
-<!doctype html>
+<!DOCTYPE html>
 <html lang="th">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>สลิปเงินเดือน - <?php echo $employee? safe($employee['employee_name']) : 'ไม่พบข้อมูล'; ?></title>
-<link rel="icon" href="../assets/img/logo.png" type="image/x-icon">
-<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Payslip</title>
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
-  :root{ --b:#e5e7eb; --shadow:0 4px 20px rgba(0,0,0,.08); }
-  *{ box-sizing:border-box; }
-  body{ font-family:'Kanit',Arial,sans-serif; background:#f5f5f5; margin:0; color:#333; }
-  .bar{ position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:1000; display:flex; gap:8px; }
-  .btn{ border:0; border-radius:10px; padding:10px 16px; font-weight:600; color:#fff; cursor:pointer; box-shadow:var(--shadow) }
-  .btn-gray{ background:#6c757d } .btn-gray:hover{ background:#545b62 }
-  .btn-blue{ background:#0d6efd } .btn-blue:hover{ background:#0b5ed7 }
-  .btn-green{ background:#28a745 } .btn-green:hover{ background:#218838 }
-
-  /* ---- Slip (เหมือน payroll_list.php) ---- */
-  .screen-wrap{ max-width:820px; margin:80px auto 24px; padding:0 12px; }
-  .slip-wrap{ background:#fff; border:1px solid var(--b); border-radius:12px; padding:18px; max-width:730px; margin:0 auto; box-shadow:var(--shadow); }
-  .slip-header{ text-align:center; border-bottom:2px solid #333; padding-bottom:10px; margin-bottom:14px; }
-  .slip-header .company-name{ font-size:18px; font-weight:700; }
-  .slip-header .unit-name{ font-size:12px; color:#666; }
-  .slip-header .slip-title{ font-size:13px; color:#666; font-weight:600; }
-  .slip-info{ display:grid; grid-template-columns:1fr 1fr; gap:12px; background:#f8f9fa; border:1px solid var(--b); border-radius:8px; padding:10px; margin-bottom:12px; font-size:12px; }
-  .info-row{ display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #eee; }
-  .info-row:last-child{ border-bottom:0; }
-  .slip-table{ width:100%; border-collapse:collapse; font-size:12px; margin-bottom:8px; }
-  .slip-table th{ background:#333; color:#fff; padding:6px 8px; text-align:left; }
-  .slip-table td{ padding:6px 8px; border-bottom:1px solid #eee; }
-  .section-head{ text-align:center; background:#ff3333; color:#fff; font-weight:700; }
-  .amount{ text-align:right; font-weight:600; }
-  .summary-box{ background:#f0f8ff; border:2px solid #0d6efd; border-radius:8px; padding:10px; }
-  .summary-row{ display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #dee2e6; font-size:12px; }
-  .summary-row:last-child{ border-bottom:none; font-weight:700; color:#0d6efd; }
-  .amount-words{ background:#fff3cd; border:1px solid #ffeaa7; border-radius:6px; padding:6px; text-align:center; margin:8px 0; font-size:12px; font-weight:600; }
-  .contact-box{ background:#f8f9fa; border:1px solid #dee2e6; border-radius:6px; padding:6px; text-align:center; font-size:11px; color:#666; }
-  .foot{ text-align:center; color:#888; font-size:11px; margin-top:6px; }
-
-  /* โหมดพิมพ์/ทำ PDF: ตัด margin จอ และบังคับสีเหมือนหน้าจอ */
-  .pdf-print body{ background:#fff !important; }
-  .pdf-print .screen-wrap{ margin:0; padding:0; }
-  .pdf-print .slip-wrap{ margin:0 auto; box-shadow:none; }
-
-  @media print{
-    @page{ size:A4; margin:10mm; }
-    *{ -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; color-adjust:exact !important; }
-    body{ background:#fff; }
-    .bar{ display:none !important; }
-    .screen-wrap{ margin:0; padding:0; }
-    .slip-wrap{ box-shadow:none; }
-    .slip-wrap,.slip-info,.slip-table,.summary-box{ page-break-inside:avoid; break-inside:avoid; }
-  }
+    body{font-family:'Kanit',sans-serif;background:#fff;margin:0;padding:24px;color:#222}
+    .slip-wrap { background:#fff; border-radius:10px; border:1px solid #e5e7eb; padding:18px; max-width:820px; margin:0 auto; box-shadow:0 10px 24px rgba(0,0,0,.06); }
+    .slip-header { text-align:center; border-bottom:2px solid #333; padding-bottom:10px; margin-bottom:14px; }
+    .slip-header .company-name { font-size:18px; font-weight:700; }
+    .slip-header .unit-name { font-size:12px; color:#666; }
+    .slip-header .slip-title { font-size:13px; color:#666; font-weight:600; }
+    .slip-info { display:grid; grid-template-columns:1fr 1fr; gap:12px; background:#f8f9fa; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-bottom:12px; font-size:12px; }
+    .info-row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #eee; }
+    .info-row:last-child { border-bottom:0; }
+    .slip-table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:8px; page-break-inside:auto; }
+    .slip-table th { background:#333; color:#fff; padding:6px 8px; text-align:left; }
+    .slip-table td { padding:6px 8px; border-bottom:1px solid #eee; }
+    .section-head { text-align:center; background:#ff3333; color:#fff; font-weight:700; }
+    .amount { text-align:right; font-weight:600; }
+    .summary-box { background:#f0f8ff; border:2px solid #0d6efd; border-radius:8px; padding:10px; }
+    .summary-row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #dee2e6; font-size:12px; }
+    .summary-row:last-child { border-bottom:none; font-weight:700; color:#0d6efd; }
+    .amount-words { background:#fff3cd; border:1px solid #ffeaa7; border-radius:6px; padding:6px; text-align:center; margin:8px 0; font-size:12px; font-weight:600; }
+    .contact-box { background:#f8f9fa; border:1px solid #dee2e6; border-radius:6px; padding:6px; text-align:center; font-size:11px; color:#666; }
+    @media print{ body{padding:0;background:#fff} .slip-wrap{box-shadow:none;border:0;max-width:100%;} }
 </style>
 </head>
 <body>
-
-<div class="bar">
-  <button class="btn btn-gray" onclick="window.close()">ปิดหน้าต่าง</button>
-  <button class="btn btn-blue" onclick="printSlip()">พิมพ์</button>
-  <button class="btn btn-green" id="btnPdf" onclick="downloadPDF()">ดาวน์โหลด PDF</button>
-</div>
-
-<div class="screen-wrap">
-  <?php if($error): ?>
-    <div class="slip-wrap" style="text-align:center;color:#dc3545;font-size:18px;padding:40px 0;"><?php echo safe($error,'เกิดข้อผิดพลาด'); ?></div>
-  <?php elseif($employee): ?>
-    <!-- ใช้ #slip เป็นพื้นที่ที่จะ print/pdf (หลีกเลี่ยง margin หน้าจอ) -->
-    <div id="slip" class="slip-wrap">
-      <div class="slip-header">
-        <img src="../assets/img/logo.png" alt="" style="width:70px;height:auto" onerror="this.style.display='none'">
-        <div class="company-name"><?php echo safe($employee['company_name'] ?? 'S.T.M. PRO SERVICE CO.,LTD.'); ?></div>
-        <div class="unit-name"><?php echo safe($employee['unit_name'] ?? ''); ?></div>
+<div class="slip-wrap" id="slip">
+    <div class="slip-header">
+        <img src="../assets/img/logo.png" alt="" style="width:70px;height:auto;" onerror="this.style.display='none'">
+        <div class="company-name"><?= htmlspecialchars(safe($D['company_name'],'S.T.M. PRO SERVICE CO., LTD.')); ?></div>
+        <div class="unit-name"><?= htmlspecialchars($D['unit_name'] ?? ''); ?></div>
         <div class="slip-title">ใบจ่ายเงินเดือน / PAYSLIP</div>
-      </div>
-
-      <div class="slip-info">
-        <div>
-          <div class="info-row"><div>รหัสพนักงาน</div><div><strong><?php echo safe($employee['employee_code']); ?></strong></div></div>
-          <div class="info-row"><div>ชื่อ-นามสกุล</div><div><?php echo safe($employee['employee_name']); ?></div></div>
-          <div class="info-row"><div>แผนก</div><div><?php echo safe($employee['department'] ?? '-'); ?></div></div>
-        </div>
-        <div>
-          <div class="info-row"><div>งวดเงินเดือน</div><div><?php echo safe($employee['pay_period'] ?? '-'); ?></div></div>
-          <div class="info-row"><div>วันที่จ่าย</div><div><?php echo thai_date($employee['pay_date'] ?? ''); ?></div></div>
-          <div class="info-row"><div>เลขบัญชี</div><div><?php echo safe($employee['account_number'] ?? '-'); ?></div></div>
-        </div>
-      </div>
-
-      <table class="slip-table">
-        <thead>
-          <tr><th colspan="3" class="section-head">รายได้ (INCOME)</th></tr>
-          <tr><th style="width:50%;">รายการ</th><th style="width:20%;text-align:center;">จำนวน</th><th style="width:30%;text-align:right;">จำนวนเงิน (บาท)</th></tr>
-        </thead>
-        <tbody>
-          <?php echo $incomeRows ?: '<tr><td colspan="3" style="text-align:center;color:#888;">ไม่มีรายการรายได้ที่มากกว่า 0</td></tr>'; ?>
-          <tr style="background:#e3f2fd;font-weight:700;"><td>รวมรายได้ทั้งหมด</td><td class="amount">-</td><td class="amount"><strong><?php echo fmt($totalIncome); ?></strong></td></tr>
-        </tbody>
-      </table>
-
-      <table class="slip-table">
-        <thead>
-          <tr><th colspan="2" class="section-head">รายการหัก (DEDUCTION)</th></tr>
-          <tr><th style="width:70%;">รายการ</th><th style="width:30%;text-align:right;">จำนวนเงิน (บาท)</th></tr>
-        </thead>
-        <tbody>
-          <?php echo $deductionRows ?: '<tr><td>ไม่มีรายการหัก</td><td class="amount">0.00</td></tr>'; ?>
-          <tr style="background:#ffebee;font-weight:700;"><td>รวมรายการหัก</td><td class="amount"><strong><?php echo fmt($totalDed); ?></strong></td></tr>
-        </tbody>
-      </table>
-
-      <div class="summary-box">
-        <div class="summary-row"><div>รวมรายได้ทั้งหมด</div><div class="amount"><?php echo fmt($totalIncome); ?> บาท</div></div>
-        <div class="summary-row"><div>หัก รวมรายการหัก</div><div class="amount"><?php echo fmt($totalDed); ?> บาท</div></div>
-        <div class="summary-row"><div>คงเหลือรับสุทธิ</div><div class="amount" style="color:#28a745;"><?php echo fmt($netPay); ?> บาท</div></div>
-      </div>
-
-      <div class="amount-words">จำนวนเงิน (ตัวอักษร): <?php echo thai_text_money_simple($netPay); ?></div>
-      <?php if(!empty($employee['employee_contact'])): ?>
-        <div class="contact-box"><strong>ติดต่อเจ้าหน้าที่ <?php echo safe($employee['employee_contact']); ?></strong></div>
-      <?php endif; ?>
-      <div class="foot">*** สลิปนี้ออกโดยระบบอัตโนมัติ ***</div>
     </div>
-  <?php endif; ?>
+
+    <div class="slip-info">
+        <div>
+            <div class="info-row"><div>รหัสพนักงาน</div><div><strong><?= htmlspecialchars($D['employee_code']); ?></strong></div></div>
+            <div class="info-row"><div>ชื่อ-นามสกุล</div><div><?= htmlspecialchars($D['employee_name']); ?></div></div>
+            <div class="info-row"><div>แผนก</div><div><?= htmlspecialchars($D['department'] ?? '-'); ?></div></div>
+        </div>
+        <div>
+            <div class="info-row"><div>งวดเงินเดือน</div><div><?= htmlspecialchars($pay_period_th); ?></div></div>
+            <div class="info-row"><div>วันที่จ่าย</div><div><?= htmlspecialchars($pay_date_th); ?></div></div>
+            <div class="info-row"><div>เลขที่บัญชี</div><div><?= htmlspecialchars($acc_display); ?></div></div>
+        </div>
+    </div>
+
+    <?php
+    /* ========== Render tables by source (โครงเดียวกับ payroll_list.php) ========== */
+
+    function row_income($label, $qty, $amount){
+        if (is_zero_like($amount)) return '';
+        $qStr = ($qty===null || $qty==='') ? '-' : $qty;
+        return "<tr><td>{$label}</td><td class=\"amount\">{$qStr}</td><td class=\"amount\">".fmt($amount)."</td></tr>";
+    }
+    function row_deduct($label, $amount){
+        if (is_zero_like($amount)) return '';
+        return "<tr><td>{$label}</td><td class=\"amount\">".fmt($amount)."</td></tr>";
+    }
+
+    $html_income = '';
+    $html_deduct = '';
+
+    if ($src === 'hitachi') {
+        // รายได้
+        $html_income .= row_income('ค่าแรง (วันทำงาน)',        $D['work_days'] ?? '',          $D['work_days_amount'] ?? '');
+        $html_income .= row_income('วันหยุดประเพณี',           $D['tradition_days'] ?? '',      $D['tradition_amount'] ?? '');
+        $html_income .= row_income('ชม. วันหยุด (แปลงเป็นวัน)', $D['holiday_hours_to_days'] ?? '', $D['holiday_amount'] ?? '');
+        $html_income .= row_income('OT 1.5 เท่า (ชม.)',        $D['ot_1_5_hours'] ?? '',        $D['ot_1_5_amount'] ?? '');
+        $html_income .= row_income('OT 2 เท่า (ชม.)',          $D['ot_2_hours'] ?? '',          $D['ot_2_amount'] ?? '');
+        $html_income .= row_income('OT 3 เท่า (ชม.)',          $D['ot_3_hours'] ?? '',          $D['ot_3_amount'] ?? '');
+        $html_income .= row_income('ค่ากะ',                     '-',                               $D['shift_allowance'] ?? '');
+        $html_income .= row_income('ค่ารถ',                     '-',                               $D['car_allowance'] ?? '');
+        $html_income .= row_income('ค่าอาหาร',                  '-',                               $D['meal_allowance'] ?? '');
+        $html_income .= row_income('ค่าเดินทาง',                '-',                               $D['transport_allowance'] ?? '');
+        $html_income .= row_income('เบี้ยขยันรายวัน',           '-',                               $D['daily_diligence'] ?? '');
+        $html_income .= row_income('เบี้ยขยันรายเดือน',         '-',                               $D['monthly_diligence'] ?? '');
+        $html_income .= row_income('ค่าครองชีพ',                '-',                               $D['cost_of_living'] ?? '');
+        $html_income .= row_income('ค่าเสี่ยงภัย',               '-',                               $D['risk_allowance'] ?? '');
+        $html_income .= row_income('วันลาป่วย',                 $D['sick_days'] ?? '',            $D['sick_amount'] ?? '');
+        $html_income .= row_income('วันลาพักร้อน',              $D['vacation_days'] ?? '',        $D['vacation_amount'] ?? '');
+        $html_income .= row_income('ลากิจจำเป็น',               $D['business_leave_days'] ?? '',  $D['business_leave_amount'] ?? '');
+        $html_income .= row_income('อื่นๆ',                      '-',                               $D['other_income'] ?? '');
+        $html_income .= row_income('ค่าคลอด',                    '-',                               $D['maternity_fee'] ?? '');
+        $html_income .= row_income('โบนัส',                      '-',                               $D['bonus_amount'] ?? '');
+        $html_income .= row_income('จ่ายค่าแรง 75% (วัน)',      $D['pay75_days'] ?? '',           $D['pay75_amount'] ?? '');
+        $html_income .= row_income('(เบี้ยขยันปี)',              '-',                               $D['annual_diligence'] ?? '');
+
+        // หัก
+        $html_deduct .= row_deduct('ปกส.',           $D['deduct_ss'] ?? '');
+        $html_deduct .= row_deduct('เบิกล่วงหน้า',   $D['deduct_advance'] ?? '');
+        $html_deduct .= row_deduct('ค่าชุด',         $D['deduct_uniform'] ?? '');
+        $html_deduct .= row_deduct('หัก / กยศ.',     $D['deduct_student_loan'] ?? '');
+        $html_deduct .= row_deduct('กรมบังคับคดี',   $D['deduct_legal'] ?? '');
+        $html_deduct .= row_deduct('ภงด.',           $D['deduct_withholding_tax'] ?? '');
+    }
+    elseif ($src === 'minebea') {
+        // รายได้
+        $html_income .= row_income('ค่าแรง (วันทำงาน)',        $D['work_days'] ?? '',            $D['work_amount'] ?? '');
+        $html_income .= row_income('วันหยุดพิเศษ',              $D['special_holiday_days'] ?? '', $D['special_holiday_amount'] ?? '');
+        $html_income .= row_income('วันหยุดประเพณี',           $D['trad_holiday_days'] ?? '',    $D['trad_holiday_amount'] ?? '');
+        $html_income .= row_income('จ่าย 75% (วัน)',            $D['pay75_days'] ?? '',           $D['pay75_amount'] ?? '');
+        $html_income .= row_income('จ่าย 50% (วัน)',            $D['pay50_days'] ?? '',           $D['pay50_amount'] ?? '');
+        $html_income .= row_income('OT 1.0 เท่า (ชม.)',        $D['ot1_hours'] ?? '',            $D['ot1_amount'] ?? '');
+        $html_income .= row_income('OT 1.5 เท่า (ชม.)',        $D['ot15_hours'] ?? '',           $D['ot15_amount'] ?? '');
+        $html_income .= row_income('OT 1.5 เท่า (3.5) ชม.',    $D['ot15_35_hours'] ?? '',        $D['ot15_35_amount'] ?? '');
+        $html_income .= row_income('OT 2.0 เท่า (ชม.)',        $D['ot2_hours'] ?? '',            $D['ot2_amount'] ?? '');
+        $html_income .= row_income('OT 3.0 เท่า (ชม.)',        $D['ot3_hours'] ?? '',            $D['ot3_amount'] ?? '');
+        $html_income .= row_income('OT 3.0 เท่า (3.5) ชม.',    $D['ot3_35_hours'] ?? '',         $D['ot3_35_amount'] ?? '');
+        $html_income .= row_income('ค่ากะเช้า',                 $D['shift_morning_days'] ?? '',   $D['shift_morning_amount'] ?? '');
+        $html_income .= row_income('ค่ากะบ่าย',                 $D['shift_afternoon_days'] ?? '', $D['shift_afternoon_amount'] ?? '');
+        $html_income .= row_income('ค่ากะดึก',                  $D['shift_night_days'] ?? '',     $D['shift_night_amount'] ?? '');
+        $html_income .= row_income('กะ A',                       $D['shift_a_days'] ?? '',         $D['shift_a_amount'] ?? '');
+        $html_income .= row_income('กะ B',                       $D['shift_b_days'] ?? '',         $D['shift_b_amount'] ?? '');
+        $html_income .= row_income('กะ C',                       $D['shift_c_days'] ?? '',         $D['shift_c_amount'] ?? '');
+        $html_income .= row_income('ค่าอาหาร',                  '-',                               $D['meal_allowance'] ?? '');
+        $html_income .= row_income('ค่าอาหาร OT',               '-',                               $D['meal_ot_allowance'] ?? '');
+        $html_income .= row_income('เบี้ยขยัน/วิค',             '-',                               $D['diligence_week'] ?? '');
+        $html_income .= row_income('เบี้ยขยันรายเดือน',         '-',                               $D['diligence_month'] ?? '');
+        $html_income .= row_income('ค่าทำงานต่อเนื่อง',         '-',                               $D['continuous_work_allowance'] ?? '');
+        $html_income .= row_income('เงินประเมิน (รายเดือน)',    '-',                               $D['evaluation_income_monthly'] ?? '');
+        $html_income .= row_income('เงินพิเศษ',                 '-',                               $D['special_income'] ?? '');
+        $html_income .= row_income('ค่าพลัดถิ่น',               '-',                               $D['remote_allowance'] ?? '');
+        $html_income .= row_income('คืนพักร้อน',                '-',                               $D['vacation_refund'] ?? '');
+        $html_income .= row_income('ลาพักร้อน',                 $D['leave_vacation'] ?? '',       $D['leave_vacation'] ?? '');
+        $html_income .= row_income('ลาป่วย',                     $D['leave_sick'] ?? '',           $D['leave_sick'] ?? '');
+        $html_income .= row_income('ลากิจ',                       $D['leave_business'] ?? '',       $D['leave_business'] ?? '');
+        $html_income .= row_income('ลาเมตราจิต',                  $D['leave_merit'] ?? '',          $D['leave_merit'] ?? '');
+        $html_income .= row_income('ลาคลอด',                     $D['leave_maternity'] ?? '',      $D['leave_maternity'] ?? '');
+        $html_income .= row_income('โบนัส',                       '-',                               $D['bonus'] ?? '');
+        $html_income .= row_income('Extrapay',                    '-',                               $D['extrapay'] ?? '');
+        $html_income .= row_income('Incentive',                   '-',                               $D['incentive'] ?? '');
+        $html_income .= row_income('Special',                     '-',                               $D['special2'] ?? '');
+        $html_income .= row_income('ค่าเบี้ยประสบการณ์',        '-',                               $D['experience_allowance'] ?? '');
+        $html_income .= row_income('ค่าความชำนาญ',               '-',                               $D['skill_allowance'] ?? '');
+        $html_income .= row_income('ค่าเบี้ยเลี้ยง',             '-',                               $D['per_diem'] ?? '');
+        $html_income .= row_income('ค่าอาหารกะดึก',               '-',                               $D['night_meal_allowance'] ?? '');
+        $html_income .= row_income('ค่ากล้อง',                   '-',                               $D['camera_allowance'] ?? '');
+        $html_income .= row_income('ค่ากระดาษ',                  '-',                               $D['paper_allowance'] ?? '');
+        $html_income .= row_income('ค่ารถ (เดินทางเอง)',         '-',                               $D['transport_self_allowance'] ?? '');
+        $html_income .= row_income('ค่าเปื้อน',                  '-',                               $D['stain_allowance'] ?? '');
+        $html_income .= row_income('ค่าร้อน',                    '-',                               $D['heat_allowance'] ?? '');
+        $html_income .= row_income('ค่าทักษะ',                   '-',                               $D['skill2_allowance'] ?? '');
+        $html_income .= row_income('เงินเพิ่ม/อื่นๆ (รวม)',       '-',                               $D['mixed_small_additions'] ?? '');
+        $html_income .= row_income('ค่าตำแหน่ง/ค่าขับรถ',        '-',                               $D['position_driver_allowance'] ?? '');
+        $html_income .= row_income('ค่าความเสี่ยง/ค่ายืนเครื่อง/ค่าฝุ่น', '-',                  $D['risk_machine_dust_allowance'] ?? '');
+        $html_income .= row_income('ย้อนหลัง',                    '-',                               $D['retroactive'] ?? '');
+
+        // หัก
+        $html_deduct .= row_deduct('ปกส.',            $D['deduct_ssf'] ?? '');
+        $html_deduct .= row_deduct('ค่าชุด',          $D['deduct_uniform'] ?? '');
+        $html_deduct .= row_deduct('ชำระคืนเบิกล่วงหน้า', $D['deduct_advance_repay'] ?? '');
+        $html_deduct .= row_deduct('ชำระหนี้บังคับคดี',  $D['deduct_garnishment'] ?? '');
+        $html_deduct .= row_deduct('ชำระหนี้ กยศ.',      $D['deduct_student_loan'] ?? '');
+        $html_deduct .= row_deduct('หักสาย',             $D['deduct_wirecut'] ?? '');
+        $html_deduct .= row_deduct('อื่นๆ',              $D['deduct_other'] ?? '');
+    }
+    else { // lotus (tb_payroll_data)
+        $html_income .= row_income('ค่าแรง (วันทำงาน)',           $D['work_days'] ?? '',            $D['work_days_amount'] ?? '');
+        $html_income .= row_income('กักตัว Covid 19',              $D['covid_quarantine_days'] ?? '',$D['covid_quarantine_amount'] ?? '');
+        $html_income .= row_income('วันประเพณี',                   $D['tradition_days'] ?? '',       $D['tradition_amount'] ?? '');
+        $html_income .= row_income('OT 1.0 ชม.',                   $D['ot_1_hours'] ?? '',           $D['ot_1_amount'] ?? '');
+        $html_income .= row_income('OT 1.5 ชม.',                   $D['ot_1_5_hours'] ?? '',         $D['ot_1_5_amount'] ?? '');
+        $html_income .= row_income('OT 2.0 ชม.',                   $D['ot_2_hours'] ?? '',           $D['ot_2_amount'] ?? '');
+        $html_income .= row_income('OT 3.0 ชม.',                   $D['ot_3_hours'] ?? '',           $D['ot_3_amount'] ?? '');
+        $html_income .= row_income('กะเช้า A',                     '-',                               $D['shift_a_26'] ?? '');
+        $html_income .= row_income('กะบ่าย B',                     '-',                               $D['shift_b_45'] ?? '');
+        $html_income .= row_income('กะบ่าย C',                     '-',                               $D['shift_c_90'] ?? '');
+        $html_income .= row_income('กะบ่าย D',                     '-',                               $D['shift_d_49'] ?? '');
+        $html_income .= row_income('กะกลางคืน N',                  '-',                               $D['shift_n_113'] ?? '');
+        $html_income .= row_income('กะ D/N/TN/AC',                  '-',                               $D['shift_dn_tn_ac_amount'] ?? '');
+        $html_income .= row_income('กะ T/AB/BC/AM',                 '-',                               $D['shift_tab_bc_am_amount'] ?? '');
+        $html_income .= row_income('วันลาป่วย',                    $D['sick_days'] ?? '',            $D['sick_amount'] ?? '');
+        $html_income .= row_income('วันลาพักร้อน',                 $D['vacation_days'] ?? '',        $D['vacation_amount'] ?? '');
+        $html_income .= row_income('ค่าครองชีพ/วัน',              '-',                               $D['cost_of_living'] ?? '');
+        $html_income .= row_income('ค่าขับรถ RT',                  '-',                               $D['driving_allowance'] ?? '');
+        $html_income .= row_income('ค่าเบี้ยขยัน/วัน',             '-',                               $D['diligence_allowance_day'] ?? '');
+        $html_income .= row_income('ค่าเบี้ยขยัน/วีค',             '-',                               $D['diligence_allowance_week'] ?? '');
+        $html_income .= row_income('เบี้ยขยันพิเศษ',               '-',                               $D['special_diligence'] ?? '');
+        $html_income .= row_income('เบี้ยเลี้ยง',                  '-',                               $D['allowance'] ?? '');
+        $html_income .= row_income('เบี้ยขยันพิเศษช่วยเหลือ Covid 19', '-',                          $D['covid_support'] ?? '');
+        $html_income .= row_income('Frozen',                        '-',                               $D['frozen_allowance'] ?? '');
+        $html_income .= row_income('ค่าอาหาร/วัน',                 '-',                               $D['meal_allowance'] ?? '');
+        $html_income .= row_income('ค่าเดินทาง',                   '-',                               $D['transport_allowance'] ?? '');
+
+        $html_deduct .= row_deduct('ประกันสังคม',   $D['social_security'] ?? '');
+        $html_deduct .= row_deduct('กยศ.',          $D['student_loan'] ?? '');
+        $html_deduct .= row_deduct('หักค่าตรวจโรค/ชุด', $D['medical_checkup'] ?? '');
+        $html_deduct .= row_deduct('เบิกล่วงหน้า/อื่นๆ', $D['advance_payment'] ?? '');
+    }
+    ?>
+
+    <table class="slip-table">
+        <thead>
+            <tr><th colspan="3" class="section-head">รายได้ (INCOME)</th></tr>
+            <tr>
+                <th style="width:50%;">รายการ</th>
+                <th style="width:20%;text-align:center;">จำนวน</th>
+                <th style="width:30%;text-align:right;">จำนวนเงิน (บาท)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?= $html_income !== '' ? $html_income : '<tr><td colspan="3" class="text-center" style="color:#888;">ไม่มีรายการรายได้</td></tr>' ?>
+            <tr style="background:#e3f2fd;font-weight:700;">
+                <td>รวมรายได้ทั้งหมด</td>
+                <td class="amount">-</td>
+                <td class="amount"><?= fmt($sum_income) ?></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <table class="slip-table">
+        <thead>
+            <tr><th colspan="2" class="section-head">รายการหัก (DEDUCTION)</th></tr>
+            <tr>
+                <th style="width:70%;">รายการ</th>
+                <th style="width:30%;text-align:right;">จำนวนเงิน (บาท)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?= $html_deduct !== '' ? $html_deduct : '<tr><td>ไม่มีรายการหัก</td><td class="amount">0.00</td></tr>' ?>
+            <tr style="background:#ffebee;font-weight:700;">
+                <td>รวมรายการหัก</td>
+                <td class="amount"><?= fmt($sum_deduct) ?></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="summary-box">
+        <div class="summary-row"><div>รวมรายได้ทั้งหมด</div><div class="amount"><?= fmt($sum_income) ?> บาท</div></div>
+        <div class="summary-row"><div>หัก รวมรายการหัก</div><div class="amount"><?= fmt($sum_deduct) ?> บาท</div></div>
+        <div class="summary-row"><div>คงเหลือรับสุทธิ</div><div class="amount" style="color:#28a745;"><?= fmt($net_pay) ?> บาท</div></div>
+    </div>
+
+    <?php if (!empty($D['employee_contact'])): ?>
+    <div class="contact-box"><strong>ติดต่อเจ้าหน้าที่ <?= htmlspecialchars($D['employee_contact']); ?></strong></div>
+    <?php endif; ?>
+
+    <div style="text-align:center;color:#888;font-size:11px;margin-top:6px;">*** สลิปนี้ออกโดยระบบอัตโนมัติ ***</div>
 </div>
-
-<script>
-// ป้องกันคลิกขวา/ชอร์ตคัท (ถ้าไม่ต้องการเอาออกได้)
-document.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('keydown', e=>{
-  if (e.keyCode===123 || (e.ctrlKey&&e.shiftKey&&e.keyCode===73) || (e.ctrlKey&&e.keyCode===85)) e.preventDefault();
-});
-
-// เปิดโหมดพิมพ์/ PDF ให้สไตล์เหมือนกันทุกช่องทาง
-function togglePdfPrint(on){ document.documentElement.classList.toggle('pdf-print', on); }
-
-// พิมพ์ (เหมือนพรีวิว)
-function printSlip(){
-  togglePdfPrint(true);
-  window.print();
-  setTimeout(()=>togglePdfPrint(false), 200);
-}
-
-// ดาวน์โหลด PDF – เลือกเฉพาะ #slip (ไม่มี margin บน/ล่างจากหน้าจอ)
-async function downloadPDF(){
-  const target = document.getElementById('slip');
-  const btn = document.getElementById('btnPdf');
-  btn.disabled = true; btn.textContent = 'กำลังสร้าง PDF...';
-  togglePdfPrint(true);
-
-  const filename = "<?php echo $empLabel . '_' . $periodLabel; ?>".replace(/\s+/g,'') + '.pdf';
-  const opt = {
-    margin: 10,                                     // 10pt ≈ 3.5mm
-    filename,
-    image:       { type:'jpeg', quality:0.98 },
-    html2canvas: { scale:2, useCORS:true, scrollY:0 },
-    jsPDF:       { unit:'pt', format:'a4', orientation:'portrait' },
-    pagebreak:   { mode:['css'] }
-  };
-
-  try {
-    await html2pdf().set(opt).from(target).save();
-  } finally {
-    togglePdfPrint(false);
-    btn.disabled = false; btn.textContent = 'ดาวน์โหลด PDF';
-  }
-}
-</script>
 </body>
 </html>

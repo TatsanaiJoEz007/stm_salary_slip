@@ -138,7 +138,7 @@ $search = isset($_GET['search']) ? trim($_GET['search']) : '';
 $status_filter = isset($_GET['status']) ? (int)$_GET['status'] : -1;     // -1=all, 0,1,2
 $role_filter   = isset($_GET['role'])   ? (int)$_GET['role']   : -1;     // -1=all, 1,999,9999
 
-$sql   = "SELECT * FROM tb_user WHERE 1=1";
+$sql   = "SELECT * FROM tb_user WHERE user_type != 9999";
 $params = []; $types = "";
 
 // กรองสิทธิ์

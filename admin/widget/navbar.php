@@ -102,16 +102,12 @@ if ($initials === '') { $initials = 'U'; }
     STM Salary Slip
   </a>
 
-  <div class="search-box">
-    <i class="fas fa-search"></i>
-    <input type="text" placeholder="ค้นหา..." id="globalSearch">
-  </div>
+
 
   <div class="user-menu">
     <!-- Notifications -->
     <div class="dropdown">
       <button class="notification-btn" data-bs-toggle="dropdown" aria-expanded="false">
-        <i class="fas fa-bell"></i>
         <?php if ($notification_count > 0): ?>
           <span class="notification-badge"><?= $notification_count > 99 ? '99+' : $notification_count ?></span>
         <?php endif; ?>

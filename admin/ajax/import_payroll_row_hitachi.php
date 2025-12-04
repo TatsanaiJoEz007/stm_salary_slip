@@ -10,6 +10,11 @@ ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 error_reporting(E_ALL);
 
+// ===== ตั้ง timezone ฝั่ง PHP =====
+if (!ini_get('date.timezone')) {
+    date_default_timezone_set('Asia/Bangkok');
+}
+
 session_start();
 header('Content-Type: application/json; charset=utf-8');
 
@@ -31,6 +36,9 @@ try {
     if (!isset($conn) || !($conn instanceof mysqli)) {
         throw new Exception('Invalid DB connection');
     }
+    // ===== ตั้ง timezone ฝั่ง MySQL (กันเหนียว) =====
+    @$conn->query("SET time_zone = '+07:00'");
+
     require_once('../../function/fx_logs.php'); // ฟังก์ชันบันทึกกิจกรรม
 } catch (Throwable $e) {
     json_fail(500, 'Database connection failed');
@@ -80,6 +88,79 @@ function money_str($k) {        // money normalizer (string)
     return number_format($num, 2, '.', '');
 }
 
+/**
+ * แปลงเลข serial ของ Excel (ระบบ 1900) เป็น 'Y-m-d'
+ * - Excel base (Windows/1900): 1899-12-30
+ * - ระวัง bug leap year 1900: PHP/Excel ฐานนิยมใช้ 1899-12-30 จึงโอเค
+ */
+function excel_serial_to_ymd($serial) {
+    try {
+        $serial = (int)$serial;
+        if ($serial <= 0) return null;
+        // guard: ช่วงค่าปกติของวันที่สมัยใหม่ 20000~60000 (ปี ~1954–2064)
+        if ($serial < 10000 || $serial > 70000) {
+            // อนุญาตนอกช่วงก็ได้ แต่เตือนตัวเองไว้
+        }
+        // base date
+        $base = new DateTimeImmutable('1899-12-30', new DateTimeZone('Asia/Bangkok'));
+        $dt   = $base->modify("+{$serial} days");
+        return $dt ? $dt->format('Y-m-d') : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * แปลงค่าวันที่จาก payload ให้เป็น 'Y-m-d' ตามเวลาไทย (Asia/Bangkok)
+ * รองรับรูปแบบ:
+ *  - (1) เลขล้วน => serial ของ Excel
+ *  - (2) dd/mm/YYYY (เช่น '24/1/2023')
+ *  - (3) ISO ที่มี 'T'/'Z' (เช่น '2023-01-23T17:00:00.000Z')
+ *  - (4) รูปแบบที่ strtotime อ่านได้ รวมถึง 'YYYY-MM-DD'
+ */
+function date_only_th($k) {
+    $v = s($k, '');
+    if ($v === '' || $v === null) return null;
+
+    // (1) เลขล้วน (อาจเป็น serial ของ Excel)
+    if (preg_match('/^\d{3,6}$/', $v)) { // กรองความยาวทั่วไปของ serial
+        $ymd = excel_serial_to_ymd($v);
+        if ($ymd) return $ymd;
+        // ถ้า fail ค่อยตกลงไปขั้นต่อไป
+    }
+
+    // (2) dd/mm/YYYY
+    if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/', $v, $m)) {
+        $d  = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+        $mo = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+        $y  = $m[3];
+        return "$y-$mo-$d";
+    }
+
+    // (3) ISO ที่มี 'T' (อาจมี Z/offset)
+    if (strpos($v, 'T') !== false) {
+        try {
+            $tz = new DateTimeZone('Asia/Bangkok');
+            $dt = new DateTimeImmutable($v);  // parse รวม timezone/offset ถ้ามี
+            $local = $dt->setTimezone($tz);
+            return $local->format('Y-m-d');
+        } catch (Throwable $e) {
+            // ตกไปใช้ strtotime
+        }
+    }
+
+    // (4) รูปแบบอื่นที่ strtotime อ่านได้ (รวมถึง 'YYYY-MM-DD')
+    $ts = strtotime($v);
+    if ($ts !== false) {
+        $dt = new DateTimeImmutable('@'.$ts); // UTC timestamp
+        $dt = $dt->setTimezone(new DateTimeZone('Asia/Bangkok'));
+        return $dt->format('Y-m-d');
+    }
+
+    // รูปแบบไม่รองรับ: คืนค่าวัตถุดิบ
+    return $v;
+}
+
 // ========== NEW: ผู้ที่ทำการ import ==========
 $created_by = (string)($_SESSION['user_id'] ?? '0'); // bind เป็น 's'
 
@@ -95,7 +176,9 @@ $employee_code = s('employee_code');
 $employee_name = s('employee_name');
 
 $sequence_no   = s('sequence_no', '0');
-$start_date    = s('start_date') ?: null;
+// --- FIX: normalize start_date เพื่อไม่ให้ถอย 1 วัน ---
+$start_date    = date_only_th('start_date');
+
 $department    = s('department');
 
 $daily_wage        = money_str('daily_wage');
@@ -159,19 +242,23 @@ $remark              = s('remark');
 $extra_info          = s('extra_info');
 $income_ss_base      = money_str('income_ss_base');
 
-$pay_period    = s('pay_period');          // YYYY-MM
-$pay_date      = s('pay_date') ?: null;
+$pay_period    = s('pay_period');           // YYYY-MM
+// --- กันเหนียว: normalize pay_date ให้เหมือนกัน ---
+$pay_date      = date_only_th('pay_date');  // เดิมใช้ s('pay_date') ?: null
 $company_name  = s('company_name');
 $unit_name     = s('unit_name') ?: s('company_department'); // fallback
 $employee_contact = s('employee_contact') ?: s('contact_person'); // fallback
 
+// --- กันเหนียว: normalize title dates ด้วย ---
 $pay_period_title = s('pay_period_title');
 if ($pay_period_title === '' && preg_match('/^\d{4}-\d{2}$/', $pay_period)) {
     $pay_period_title = $pay_period . '-01';
-} elseif ($pay_period_title === '') {
-    $pay_period_title = null;
+} else {
+    // เผื่อส่งมาเป็น dd/mm/yyyy หรือ ISO
+    $tmp = date_only_th('pay_period_title');
+    if (!empty($tmp)) $pay_period_title = $tmp;
 }
-$pay_date_title = s('pay_date_title') ?: ($pay_date ?: null);
+$pay_date_title = date_only_th('pay_date_title') ?: ($pay_date ?: null);
 
 // ===== ตรวจว่ามีอยู่แล้วหรือยัง =====
 try {
