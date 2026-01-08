@@ -27,7 +27,7 @@
         }
 
         body {
-            background: var(--gradient-bg);
+            background: #95d8e5;
             min-height: 100vh;
             font-family: 'Kanit', sans-serif;
             display: flex;
@@ -373,9 +373,24 @@
                 transform: scale(1) translateY(0);
             }
         }
+
+
+        /* ===== Snow Effect ===== */
+        #snow-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none; /* ไม่บังการคลิก */
+            z-index: 9999;
+        }
     </style>
 </head>
 <body>
+<canvas id="snow-canvas"></canvas>
+
+
     <!-- Animated Background Particles -->
     <div class="bg-particles">
         <div class="particle"></div>
@@ -646,5 +661,72 @@
         });
     });
     </script>
+
+<script>
+/* ===== Snow Falling Effect ===== */
+const canvas = document.getElementById('snow-canvas');
+const ctx = canvas.getContext('2d');
+
+let width, height;
+let snowflakes = [];
+
+function resizeCanvas() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function createSnowflakes(count = 80) {
+    snowflakes = [];
+    for (let i = 0; i < count; i++) {
+        snowflakes.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: Math.random() * 3 + 1,
+            d: Math.random() * 1 + 0.5,
+            vx: Math.random() * 0.5 - 0.25
+        });
+    }
+}
+
+function drawSnow() {
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+
+    for (let f of snowflakes) {
+        ctx.moveTo(f.x, f.y);
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+    }
+
+    ctx.fill();
+    updateSnow();
+}
+
+function updateSnow() {
+    for (let f of snowflakes) {
+        f.y += f.d;
+        f.x += f.vx;
+
+        if (f.y > height) {
+            f.y = -5;
+            f.x = Math.random() * width;
+        }
+        if (f.x > width) f.x = 0;
+        if (f.x < 0) f.x = width;
+    }
+}
+
+function animateSnow() {
+    drawSnow();
+    requestAnimationFrame(animateSnow);
+}
+
+// ===== Start =====
+createSnowflakes(90);
+animateSnow();
+</script>
+
 </body>
 </html>

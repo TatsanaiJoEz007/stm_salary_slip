@@ -8,6 +8,8 @@ session_start();
 require_once('../config/connect.php');
 require_once('../function/fx_logs.php');
 
+
+
 /* =========================
    In-file AJAX: force_update
    ========================= */
@@ -169,6 +171,32 @@ if ($isOwnerOnly) {
   $WHERE_CREATOR = " AND p.created_by = ? ";
 }
 
+/* =========================
+   PAGINATION (ต้องอยู่ตรงนี้)
+   ========================= */
+
+$perPage = 15;
+$page = max(1, (int)($_GET['page'] ?? 1));
+$offset = ($page - 1) * $perPage;
+
+/* =========================
+   COUNT RECENT
+   ========================= */
+$sqlCount = "
+  SELECT COUNT(*) AS total
+  FROM tb_logs_check_salary l
+  $CREATOR_JOIN
+  WHERE 1=1
+  $WHERE_CREATOR
+";
+$stmt = $conn->prepare($sqlCount);
+if ($isOwnerOnly) { $stmt->bind_param("i", $userId); }
+$stmt->execute();
+$totalRows = (int)$stmt->get_result()->fetch_assoc()['total'];
+$stmt->close();
+
+$totalPages = max(1, ceil($totalRows / $perPage));
+
 // ตรวจสถานะโปรไฟล์ของผู้ใช้ปัจจุบัน
 $me_profile = ['password_changed_at' => null, 'user_profile_image' => null, 'user_status' => null];
 try {
@@ -296,10 +324,15 @@ if ($showAdminUI) {
             WHERE 1=1
             $WHERE_CREATOR
             ORDER BY l.last_access_time DESC
-            LIMIT 10
+            LIMIT ?,?
         ";
         $stmt = $conn->prepare($sql);
-        if ($isOwnerOnly) { $stmt->bind_param("i", $userId); }
+        if ($isOwnerOnly) {
+          $stmt->bind_param("iii", $userId, $offset, $perPage);
+        } else {
+            $stmt->bind_param("ii", $offset, $perPage);
+        }
+
         $recent = fetch_all_assoc($stmt);
     } catch (Exception $e) { $recent = []; }
 
@@ -479,6 +512,22 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
   .main-content{margin:var(--topbar-height) 0 0 0;padding:1rem}
   .search-box{display:none}
 }
+
+
+/* Hiding Block Unit*/
+.unit-hidden{ display:none; }
+
+.pagination .page-link{
+  border-radius:6px;
+  margin:0 2px;
+}
+.pagination .active .page-link{
+  background:#c70000;
+  border-color:#c70000;
+}
+
+
+
 </style>
 </head>
 <body>
@@ -547,14 +596,20 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
         <div class="stat-value">0</div>
         <div class="text-muted">ไม่มีข้อมูล</div>
       </div>
-    <?php else: foreach ($unit_cards as $u): ?>
-      <div class="stat-card">
+    <?php else: foreach ($unit_rows as $i => $u): ?>
+      <div class="stat-card <?= $i >= 6 ? 'unit-hidden' : '' ?>">
         <div class="stat-label"><?= htmlspecialchars($u['unit_name']) ?></div>
         <div class="stat-value"><?= number_format((int)$u['cnt']) ?></div>
         <div class="text-muted">จำนวนคน</div>
       </div>
     <?php endforeach; endif; ?>
   </div>
+  <div class="text-center mt-2">
+    <button id="toggleUnitBtn" class="btn btn-outline-danger btn-sm">
+      <i class="fas fa-chevron-down me-1"></i> แสดงทั้งหมด
+    </button>
+  </div>
+
 
   <!-- Charts Row -->
   <div class="row">
@@ -580,7 +635,23 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
 
   <!-- Recent Activity (table in main — optional, keep brief) -->
   <div class="dashboard-card">
-    <h5 class="mb-3"><i class="fas fa-history me-2 text-primary"></i>กิจกรรมล่าสุด (สรุป)</h5>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="mb-0">
+        <i class="fas fa-history me-2 text-primary"></i>
+        กิจกรรมล่าสุด (สรุป)
+      </h5>
+
+      <div class="input-group input-group-sm" style="max-width:260px;">
+        <span class="input-group-text bg-light">
+          <i class="fas fa-search"></i>
+        </span>
+        <input type="text"
+              id="recentSearch"
+              class="form-control"
+              placeholder="ค้นหา รหัส / ชื่อ / หน่วยงาน">
+      </div>
+    </div>
+
     <div class="table-responsive">
       <table class="activity-table">
         <thead>
@@ -594,7 +665,9 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
             <th>เวลา</th>
           </tr>
         </thead>
-        <tbody>
+
+        <tbody id="recentTable">
+
           <?php if (empty($recent)): ?>
             <tr><td colspan="7" class="text-center text-muted py-4">ไม่มีกิจกรรมล่าสุด</td></tr>
           <?php else: foreach ($recent as $rc): ?>
@@ -610,6 +683,62 @@ body{font-family:'Kanit',sans-serif;background:var(--content-bg);margin:0;overfl
           <?php endforeach; endif; ?>
         </tbody>
       </table>
+
+      <div class="text-muted small">
+        แสดง <?= $offset + 1 ?> –
+        <?= min($offset + $perPage, $totalRows) ?>
+        จากทั้งหมด <?= number_format($totalRows) ?> รายการ
+      </div>
+
+
+        <?php
+        $range = 2; // จำนวนหน้าข้างซ้าย-ขวาที่จะแสดง
+        $start = max(1, $page - $range);
+        $end   = min($totalPages, $page + $range);
+        ?>
+
+        <nav class="mt-3">
+          <ul class="pagination pagination-sm justify-content-end align-items-center">
+
+            <!-- First -->
+            <li class="page-item <?= $page == 1 ? 'disabled' : '' ?>">
+              <a class="page-link" href="?page=1">&laquo;</a>
+            </li>
+
+            <!-- Prev -->
+            <li class="page-item <?= $page == 1 ? 'disabled' : '' ?>">
+              <a class="page-link" href="?page=<?= $page-1 ?>">&lsaquo;</a>
+            </li>
+
+            <?php if ($start > 1): ?>
+              <li class="page-item disabled"><span class="page-link">…</span></li>
+            <?php endif; ?>
+
+            <?php for ($i=$start; $i<=$end; $i++): ?>
+              <li class="page-item <?= $i == $page ? 'active' : '' ?>">
+                <a class="page-link" href="?page=<?= $i ?>"><?= $i ?></a>
+              </li>
+            <?php endfor; ?>
+
+            <?php if ($end < $totalPages): ?>
+              <li class="page-item disabled"><span class="page-link">…</span></li>
+            <?php endif; ?>
+
+            <!-- Next -->
+            <li class="page-item <?= $page == $totalPages ? 'disabled' : '' ?>">
+              <a class="page-link" href="?page=<?= $page+1 ?>">&rsaquo;</a>
+            </li>
+
+            <!-- Last -->
+            <li class="page-item <?= $page == $totalPages ? 'disabled' : '' ?>">
+              <a class="page-link" href="?page=<?= $totalPages ?>">&raquo;</a>
+            </li>
+
+          </ul>
+        </nav>
+
+
+
     </div>
   </div>
 
@@ -790,6 +919,40 @@ $shouldStartTour = isset($_GET['tour']) && $_GET['tour'] === 'dashboard';
     </script>
   <?php endif; ?>
 <?php endif; ?>
+
+
+<script>
+/* ===== Unit Toggle ===== */
+(function(){
+  const btn = document.getElementById('toggleUnitBtn');
+  if (!btn) return;
+
+  let open = false;
+  btn.addEventListener('click', () => {
+    open = !open;
+    document.querySelectorAll('.unit-hidden')
+      .forEach(el => el.style.display = open ? 'block' : 'none');
+
+    btn.innerHTML = open
+      ? '<i class="fas fa-chevron-up me-1"></i> ซ่อน'
+      : '<i class="fas fa-chevron-down me-1"></i> แสดงทั้งหมด';
+  });
+})();
+
+/* ===== Search Recent ===== */
+(function(){
+  const input = document.getElementById('recentSearch');
+  const body  = document.getElementById('recentTable');
+  if (!input || !body) return;
+
+  input.addEventListener('keyup', () => {
+    const q = input.value.toLowerCase();
+    body.querySelectorAll('tr').forEach(tr => {
+      tr.style.display = tr.innerText.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
+})();
+</script>
 
 </body>
 </html>

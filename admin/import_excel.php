@@ -338,6 +338,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
     <!-- ====== Main JS ====== -->
     <script>
+
+        // ===== BULK IMPORT CONFIG =====
+        const BULK_SIZE = 20;
+
+
+
+
+
+
         /* ================= โปรไฟล์ + ชื่อชีตที่อนุญาต ================= */
         const SHEET_NAME_BY_PROFILE = { 
             lotus:   'Webslip_Lotus', 
@@ -431,6 +440,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         function getImportEndpoint() {
             return IMPORT_ENDPOINTS[currentProfile] || IMPORT_ENDPOINTS.lotus;
         }
+
+        async function sendBulkBatch(batchRows) {
+            const endpoint = getImportEndpoint();
+
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(batchRows)
+            });
+
+            if (!res.ok) {
+                const txt = await res.text();
+                throw new Error(`HTTP ${res.status}: ${txt}`);
+            }
+
+            const result = await res.json();
+            if (!result.success) {
+                throw new Error(result.message || 'Bulk import failed');
+            }
+
+            return batchRows.length;
+        }
+
+
 
         /* ===== Helper: Date / Number / Display Text (SAFE, no UTC shift) ===== */
 
@@ -912,110 +945,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             const mainHeaders = headers.combined;
 
             const rawRows = excelData.slice(dataStartIndex);
-            const dataRows = rawRows.filter(row => row && row.length && row.some((cell, idx)=> idx>1 && cell!=='' && cell!=null));
+            const dataRows = rawRows.filter(row =>
+                row && row.length && row.some((cell, idx)=> idx>1 && cell!=='' && cell!=null)
+            );
 
             if (!dataRows.length) {
                 log.innerHTML = '<div class="text-danger">❌ ไม่มีข้อมูลที่จะ Import</div>';
                 return;
             }
 
-            let imported = 0, errors = 0, skipped = 0;
-            log.innerHTML = `<div class="text-success">เริ่มต้นการ Import ข้อมูล...</div>
-                            <div class="text-info">พบข้อมูล ${dataRows.length} รายการ</div>
-                            <div class="text-info">โปรไฟล์: ${currentProfile.toUpperCase()}</div>`;
+            let imported = 0;
+            let errors = 0;
+            let skipped = 0;
 
-            window.currentRowIndex = 0;
+            log.innerHTML =
+                `<div class="text-success">เริ่ม Import ข้อมูลแบบ Bulk</div>
+                <div class="text-info">พบข้อมูล ${dataRows.length} รายการ</div>
+                <div class="text-info">โปรไฟล์: ${currentProfile.toUpperCase()}</div>`;
 
-            for (let i=0;i<dataRows.length;i++) {
+            let batch = [];
+
+            for (let i = 0; i < dataRows.length; i++) {
                 const row = dataRows[i];
-                window.currentRowIndex = i;
 
-                // ฟังก์ชัน mapRowToDatabase มาจาก mapping_*.js
-                 const payrollData = (typeof mapRowToDatabase === 'function')
-                     ? mapRowToDatabase(mainHeaders, row, window.excelMeta) // << ส่ง meta เข้าไปด้วย
-                     : null;
-
-                // === ย้ำค่าจากฟอร์ม (กันหลุด) ===
-                if (payrollData) {
-                    // ใส่ pay_period/pay_date เหมือนเดิม
-                    if (!('pay_period' in payrollData) || !payrollData.pay_period) {
-                        payrollData.pay_period = window.PAY_PERIOD_STRING || '';
-                    }
-                    if (!('pay_date' in payrollData) || !payrollData.pay_date) {
-                        payrollData.pay_date = document.getElementById('payDateInput')?.value || '';
-                    }
-
-                    // ✅ บังคับอัดค่า company_name / unit_name จากฟอร์มทุกครั้ง
-                    const formCompany = document.getElementById('companyNameInput')?.value?.trim() || '';
-                    const formUnit    = (document.getElementById('unitName')?.value ?? document.getElementById('departmentInput')?.value ?? '').trim();
-                    payrollData.company_name = formCompany;
-                    payrollData.unit_name    = formUnit;
-
-                    // --- normalize date-only fields to YYYY-MM-DD (local) ---
-                    const dateKeys = ['start_date','pay_date','pay_period_title','pay_date_title'];
-                    dateKeys.forEach(k => {
-                      if (!(k in payrollData) || !payrollData[k]) return;
-                      const v = payrollData[k];
-
-                      // ถ้าเป็น serial -> แปลงด้วยฐาน 1899-12-30 (กันเลื่อนวัน)
-                      if (typeof v === 'number' || (typeof v === 'string' && /^\d{3,6}$/.test(v.trim()))) {
-                        const ymd = excelSerialToYMDLocal(Number(v));
-                        if (ymd) { payrollData[k] = ymd; return; }
-                      }
-
-                      const ymd2 = toYMD(v);
-                      if (ymd2) payrollData[k] = ymd2;
-                    });
-                }
+                const payrollData = (typeof mapRowToDatabase === 'function')
+                    ? mapRowToDatabase(mainHeaders, row, window.excelMeta)
+                    : null;
 
                 if (!payrollData || !payrollData.employee_code || !payrollData.employee_name) {
-                    skipped++; 
-                    log.innerHTML += `<div class="text-warning">ข้าม: ข้อมูลไม่ครบ (แถวที่ ${i+1})</div>`;
+                    skipped++;
+                    log.innerHTML += `<div class="text-warning">ข้ามแถว ${i+1}: ข้อมูลไม่ครบ</div>`;
                     continue;
                 }
 
-                try {
-                    const endpoint = getImportEndpoint();
-                    const res = await fetch(endpoint, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payrollData)
-                    });
+                // บังคับค่าจากฟอร์มทุกครั้ง
+                payrollData.company_name =
+                    document.getElementById('companyNameInput')?.value?.trim() || '';
 
-                    if (!res.ok) {
-                        const txt = await res.text();
-                        let msg = `HTTP ${res.status}`;
-                        try { 
-                            const j = JSON.parse(txt); 
-                            msg += `: ${j.message || txt}`; 
-                        } catch { 
-                            msg += `: ${txt}`; 
-                        }
-                        throw new Error(msg);
-                    }
+                payrollData.unit_name =
+                    (document.getElementById('unitName')?.value ??
+                    document.getElementById('departmentInput')?.value ?? '').trim();
 
-                    const result = await res.json();
-                    if (result.success) {
-                        imported++;
-                        log.innerHTML += `<div class="text-success">สำเร็จ: ${payrollData.employee_code} - ${payrollData.employee_name} (${result.action})</div>`;
-                    } else {
-                        errors++;
-                        log.innerHTML += `<div class="text-danger">ข้อผิดพลาด: ${payrollData.employee_code}: ${result.message || 'Unknown error'}</div>`;
-                    }
-                } catch (err) {
-                    errors++;
-                    log.innerHTML += `<div class="text-danger">ข้อผิดพลาด แถว ${i+1} ${payrollData?.employee_code || ''}: ${err.message}</div>`;
+                if (!payrollData.pay_period) {
+                    payrollData.pay_period = window.PAY_PERIOD_STRING || '';
+                }
+                if (!payrollData.pay_date) {
+                    payrollData.pay_date =
+                        document.getElementById('payDateInput')?.value || '';
                 }
 
-                const progress = Math.round(((i+1)/dataRows.length)*100);
+                batch.push(payrollData);
+
+                if (batch.length === BULK_SIZE) {
+                    try {
+                        const count = await sendBulkBatch(batch);
+                        imported += count;
+                        log.innerHTML +=
+                            `<div class="text-success">✔ Import ${count} รายการ</div>`;
+                    } catch (err) {
+                        errors += batch.length;
+                        log.innerHTML +=
+                            `<div class="text-danger">❌ Batch error: ${err.message}</div>`;
+                    }
+                    batch = [];
+                }
+
+                const progress = Math.round(((i + 1) / dataRows.length) * 100);
                 progressBar.style.width = progress + '%';
                 progressText.textContent = progress + '%';
                 log.scrollTop = log.scrollHeight;
-                
+
+                // กัน UI freeze
+                await new Promise(r => setTimeout(r, 0));
+            }
+
+            // ส่ง batch สุดท้าย
+            if (batch.length > 0) {
+                try {
+                    const count = await sendBulkBatch(batch);
+                    imported += count;
+                    log.innerHTML +=
+                        `<div class="text-success">✔ Import ${count} รายการ (batch สุดท้าย)</div>`;
+                } catch (err) {
+                    errors += batch.length;
+                    log.innerHTML +=
+                        `<div class="text-danger">❌ Batch สุดท้าย error: ${err.message}</div>`;
+                }
             }
 
             showImportResults(imported, errors, skipped);
         }
+
 
         function showImportResults(imported, errors, skipped) {
             document.getElementById('step4').classList.remove('active');

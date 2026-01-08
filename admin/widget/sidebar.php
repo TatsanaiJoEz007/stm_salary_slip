@@ -143,7 +143,7 @@ function sectionVisible($slugs = []) {
             <div class="version-info">
                 <small class="text-muted">
                     <i class="fas fa-code-branch me-1"></i>
-                    เวอร์ชัน 1.2.0
+                    เวอร์ชัน 1.2.2
                 </small>
             </div>
         </div>

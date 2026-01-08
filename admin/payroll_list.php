@@ -1431,11 +1431,11 @@ try { $departments = fetchAll($dept_sql); } catch (Exception $e) { $departments 
             incomeRows += rowIncome('ค่าพลัดถิ่น',                '-',                      d.remote_allowance);
             incomeRows += rowIncome('คืนพักร้อน',                 '-',                      d.vacation_refund);
 
-            incomeRows += rowIncome('ลาพักร้อน',                  d.leave_vacation,         d.leave_vacation);
-            incomeRows += rowIncome('ลาป่วย',                      d.leave_sick,             d.leave_sick);
-            incomeRows += rowIncome('ลากิจ',                        d.leave_business,         d.leave_business);
-            incomeRows += rowIncome('ลาเมตราจิต',                   d.leave_merit,            d.leave_merit);
-            incomeRows += rowIncome('ลาคลอด',                      d.leave_maternity,        d.leave_maternity);
+            incomeRows += rowIncome('ลาพักร้อน',                  '-',         d.leave_vacation);
+            incomeRows += rowIncome('ลาป่วย',                      '-',             d.leave_sick);
+            incomeRows += rowIncome('ลากิจ',                        '-',         d.leave_business);
+            incomeRows += rowIncome('ลาเมตราจิต',                   '-',            d.leave_merit);
+            incomeRows += rowIncome('ลาคลอด',                      '-',        d.leave_maternity);
 
             incomeRows += rowIncome('โบนัส',                        '-',                      d.bonus);
             incomeRows += rowIncome('Extrapay',                     '-',                      d.extrapay);

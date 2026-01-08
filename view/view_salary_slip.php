@@ -100,7 +100,7 @@ if ($src === 'minebea') {
 <title>Payslip</title>
 <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
-    body{font-family:'Kanit',sans-serif;background:#fff;margin:0;padding:24px;color:#222}
+    body{font-family:'Kanit',sans-serif;background:#95d8e5;margin:0;padding:24px;color:#222}
     .slip-wrap { background:#fff; border-radius:10px; border:1px solid #e5e7eb; padding:18px; max-width:820px; margin:0 auto; box-shadow:0 10px 24px rgba(0,0,0,.06); }
     .slip-header { text-align:center; border-bottom:2px solid #333; padding-bottom:10px; margin-bottom:14px; }
     .slip-header .company-name { font-size:18px; font-weight:700; }
@@ -120,9 +120,23 @@ if ($src === 'minebea') {
     .amount-words { background:#fff3cd; border:1px solid #ffeaa7; border-radius:6px; padding:6px; text-align:center; margin:8px 0; font-size:12px; font-weight:600; }
     .contact-box { background:#f8f9fa; border:1px solid #dee2e6; border-radius:6px; padding:6px; text-align:center; font-size:11px; color:#666; }
     @media print{ body{padding:0;background:#fff} .slip-wrap{box-shadow:none;border:0;max-width:100%;} }
+
+
+    /* ===== Snow Effect ===== */
+    #snow-canvas {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none; /* ไม่บังการคลิก */
+        z-index: 9999;
+    }
 </style>
 </head>
 <body>
+<canvas id="snow-canvas"></canvas>
+
 <div class="slip-wrap" id="slip">
     <div class="slip-header">
         <img src="../assets/img/logo.png" alt="" style="width:70px;height:auto;" onerror="this.style.display='none'">
@@ -221,11 +235,11 @@ if ($src === 'minebea') {
         $html_income .= row_income('เงินพิเศษ',                 '-',                               $D['special_income'] ?? '');
         $html_income .= row_income('ค่าพลัดถิ่น',               '-',                               $D['remote_allowance'] ?? '');
         $html_income .= row_income('คืนพักร้อน',                '-',                               $D['vacation_refund'] ?? '');
-        $html_income .= row_income('ลาพักร้อน',                 $D['leave_vacation'] ?? '',       $D['leave_vacation'] ?? '');
-        $html_income .= row_income('ลาป่วย',                     $D['leave_sick'] ?? '',           $D['leave_sick'] ?? '');
-        $html_income .= row_income('ลากิจ',                       $D['leave_business'] ?? '',       $D['leave_business'] ?? '');
-        $html_income .= row_income('ลาเมตราจิต',                  $D['leave_merit'] ?? '',          $D['leave_merit'] ?? '');
-        $html_income .= row_income('ลาคลอด',                     $D['leave_maternity'] ?? '',      $D['leave_maternity'] ?? '');
+        $html_income .= row_income('ลาพักร้อน',                 '-',                              $D['leave_vacation'] ?? '');
+        $html_income .= row_income('ลาป่วย',                     '-',                             $D['leave_sick'] ?? '');
+        $html_income .= row_income('ลากิจ',                       '-',                            $D['leave_business'] ?? '');
+        $html_income .= row_income('ลาเมตราจิต',                  '-',                               $D['leave_merit'] ?? '');
+        $html_income .= row_income('ลาคลอด',                     '-',                               $D['leave_maternity'] ?? '');
         $html_income .= row_income('โบนัส',                       '-',                               $D['bonus'] ?? '');
         $html_income .= row_income('Extrapay',                    '-',                               $D['extrapay'] ?? '');
         $html_income .= row_income('Incentive',                   '-',                               $D['incentive'] ?? '');
@@ -337,5 +351,17 @@ if ($src === 'minebea') {
 
     <div style="text-align:center;color:#888;font-size:11px;margin-top:6px;">*** สลิปนี้ออกโดยระบบอัตโนมัติ ***</div>
 </div>
+
+
+<script>
+function animateSnow() {
+    drawSnow();
+    requestAnimationFrame(animateSnow);
+}
+
+// เริ่มต้น
+createSnowflakes(90);
+animateSnow();
+</script>
 </body>
 </html>

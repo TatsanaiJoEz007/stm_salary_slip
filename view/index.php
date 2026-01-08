@@ -156,7 +156,7 @@ function fmt_bank($raw){
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
 
 <style>
-    body{font-family:'Kanit',sans-serif;background:#fff;min-height:100vh;padding:20px}
+    body{font-family:'Kanit',sans-serif;background:#95d8e5;min-height:100vh;padding:20px}
     .container{max-width:500px;margin:50px auto;background:#fff;border-radius:20px;box-shadow:0 20px 40px rgba(0,0,0,.1);border:1px solid #e0e0e0;overflow:hidden}
     .header{text-align:center;padding:30px}
     .logo{width:220px;margin-bottom:10px}
@@ -208,9 +208,24 @@ function fmt_bank($raw){
       display: flex; align-items: center; gap: 8px; font-weight: 600;
     }
     .support-fab:hover { filter: brightness(1.05); }
+
+    /* ===== Snow Effect ===== */
+    #snow-canvas {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none; /* ไม่บังการคลิก */
+        z-index: 9999;
+    }
+
 </style>
 </head>
 <body>
+<canvas id="snow-canvas"></canvas>
+
+
 <div class="container">
     <div class="header">
         <img src="/stm_salary_slip/assets/img/logo.png" alt="logo" class="logo">
@@ -619,11 +634,11 @@ function renderSlipMinebea(d){
     incomeRows += rowIncome('ค่าพลัดถิ่น',                '-',                      d.remote_allowance);
     incomeRows += rowIncome('คืนพักร้อน',                 '-',                      d.vacation_refund);
 
-    incomeRows += rowIncome('ลาพักร้อน',                  d.leave_vacation,         d.leave_vacation);
-    incomeRows += rowIncome('ลาป่วย',                      d.leave_sick,             d.leave_sick);
-    incomeRows += rowIncome('ลากิจ',                        d.leave_business,         d.leave_business);
-    incomeRows += rowIncome('ลาเมตราจิต',                   d.leave_merit,            d.leave_merit);
-    incomeRows += rowIncome('ลาคลอด',                      d.leave_maternity,        d.leave_maternity);
+    incomeRows += rowIncome('ลาพักร้อน',                  '-',         d.leave_vacation);
+    incomeRows += rowIncome('ลาป่วย',                      '-',             d.leave_sick);
+    incomeRows += rowIncome('ลากิจ',                        '-',         d.leave_business);
+    incomeRows += rowIncome('ลาเมตราจิต',                   '-',            d.leave_merit);
+    incomeRows += rowIncome('ลาคลอด',                      '-',        d.leave_maternity);
 
     incomeRows += rowIncome('โบนัส',                        '-',                      d.bonus);
     incomeRows += rowIncome('Extrapay',                     '-',                      d.extrapay);
@@ -892,5 +907,73 @@ document.getElementById('pb_submit_btn').addEventListener('click', async ()=>{
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+
+<script>
+/* ===== Snow Falling Effect ===== */
+const canvas = document.getElementById('snow-canvas');
+const ctx = canvas.getContext('2d');
+
+let width, height;
+let snowflakes = [];
+
+function resizeCanvas() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function createSnowflakes(count = 80) {
+    snowflakes = [];
+    for (let i = 0; i < count; i++) {
+        snowflakes.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: Math.random() * 3 + 1,
+            d: Math.random() + 0.5,
+            vx: Math.random() * 0.5 - 0.25
+        });
+    }
+}
+
+function drawSnow() {
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+
+    for (let f of snowflakes) {
+        ctx.moveTo(f.x, f.y);
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+    }
+
+    ctx.fill();
+    updateSnow();
+}
+
+function updateSnow() {
+    for (let f of snowflakes) {
+        f.y += f.d;
+        f.x += f.vx;
+
+        if (f.y > height) {
+            f.y = -5;
+            f.x = Math.random() * width;
+        }
+        if (f.x > width) f.x = 0;
+        if (f.x < 0) f.x = width;
+    }
+}
+
+function animateSnow() {
+    drawSnow();
+    requestAnimationFrame(animateSnow);
+}
+
+// เริ่มต้น
+createSnowflakes(90);
+animateSnow();
+</script>
+
 </body>
 </html>
